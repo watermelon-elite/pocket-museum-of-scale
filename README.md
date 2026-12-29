@@ -1,5 +1,7 @@
 # Pocket Museum of Scale
 
+**[Play Pocket Museum](https://watermelon-elite.github.io/pocket-museum-of-scale/)** · Free in a modern browser, no account needed.
+
 How many Egyptian cat amulets would fit along the length of a blue faience hippo?
 
 Pocket Museum of Scale is a daily game about the size of real museum objects. Start with two objects displayed at equal scale along their measured axes. Drag the balance until the proportions look right. Slide to reveal how close you came, then scrub between your guess and the museum measurements.
@@ -10,9 +12,26 @@ Pocket Museum of Scale is a daily game about the size of real museum objects. St
 
 **Practice** · Choose Animal Shapes, Adornments, Vessels, Arms & Armor, Sculpture, Instruments, Furnishings, At the Table or a mix of all eight. The candidate catalog includes 800 records, 100 per room. Each visit checks the photographs and skips objects it cannot measure reliably. Select the room name to change collections. Practice leaves daily progress untouched.
 
-**Museum Passport** · Finish all five daily rounds to collect a dated stamp. Revisit your scores and streaks, then share a spoiler-free scorecard if you like. No account required.
+**Daily streak** · Finish all five rounds to add a day to the counter in the upper-right corner. Play on consecutive UTC days to keep it going. Share a spoiler-free result after the last round.
 
-## Run locally
+## Public version
+
+[GitHub Pages](https://watermelon-elite.github.io/pocket-museum-of-scale/) serves the public game over HTTPS. A [workflow](.github/workflows/pages.yml) tests the game, checks the photographs and publishes a rolling three-day schedule with museum metadata only. It runs after pushes to main and daily at 06:17 UTC. The next two exhibitions are prepared early to tolerate scheduling delays. Existing dates keep their published pairs. A deterministic catalog draw covers missed updates once the schedule runs out.
+
+The browser reads the UTC date from the device and downloads museum photographs directly from The Met. A dedicated worker runs the bundled model using ONNX Runtime Web. This keeps image data out of Git and the published files. Initial loading includes a WebAssembly runtime and the 4.6 MB model. Subsequent rounds reuse the worker. Both the model and the runtime are served from the game’s own origin.
+
+To verify this build locally, use Node.js 24, npm, Google Chrome and a network connection.
+
+```sh
+npm ci
+npm run build:pages
+npm run schedule
+node scripts/check-pages.mjs
+```
+
+The last command serves a local copy and plays all 15 scheduled rounds plus a practice round. To check a public deployment, pass its full URL as the last argument instead. Run `npm run preview -- --mode pages` for interactive local testing of the Pages build.
+
+## Run the Node server locally
 
 Use Node.js 24 and npm. The server needs access to The Met’s image hosts. No API key is required. The foreground model is included in this repository.
 
@@ -51,30 +70,30 @@ The upper slider covers log₂(B ÷ A) from −3 to +3. Divide the larger of the
 | Up to 50% | 50 |
 | Above 50% | 0–49, rounded down from 25 divided by the fractional error |
 
-Scores use catalog measurements before display rounding. Switching units and scrubbing have no effect on points. Completed stamps from the earlier ten-point game retain their original scorecards. Any unfinished two-choice round starts fresh on the new scale.
+Scores use catalog measurements before display rounding. Switching units and scrubbing have no effect on points. Streaks and daily progress are local to the current browser and site. Players returning to the same origin from a previous version retain their streak. The game keeps no archive of past results.
 
 ## Preparing an exhibition
 
-At 23:30 UTC the running server starts curating the next day from [The Met Collection API](https://metmuseum.github.io/). It checks the public-domain flag, source, captions, overall dimensions and photograph. The opening exhibition on December 29, 2026 uses six reviewed views. All six go through the same image checks as new arrivals.
+At 23:30 UTC the optional Node server starts curating the next day from [The Met Collection API](https://metmuseum.github.io/). It checks the public-domain flag, source, captions, overall dimensions and photograph. The opening exhibition on December 29, 2026 uses six reviewed views. All six go through the same image checks as new arrivals.
 
 * **Isolate.** A CPU worker runs [U²-Net](models/README.md) using ONNX Runtime. It finds the foreground, rejects clipped or separated subjects, checks for supports and refines the silhouette against the source pixels.
 * **Measure.** The curator matches the visible span to the catalog axis and checks the aspect ratio against other known measurements. It skips depth, thickness and suspect camera angles. A single photograph can hide an endpoint or distort perspective. The checks reduce that risk, and the museum dimensions determine the answer.
 * **Pair.** The curator replaces rejected candidates and builds five distinct matchups with a range of ratios, two or three wins per side, no ties and no answer beyond 8×. If live search fails, it tries [the local metadata catalog](catalog/README.md). Those photos still require calibration. If too few survive, the game pauses.
-* **Display.** The browser receives just the current pair. It scales each cutout uniformly from the bottom center. At reveal the two measured spans share the same pixels per centimeter, even when one span is vertical and the other horizontal.
+* **Display.** The game displays one pair at a time. It scales each cutout uniformly from the bottom center. At reveal the two measured spans share the same pixels per centimeter, even when one span is vertical and the other horizontal.
 
 In the [photo pilot](scripts/vision-pilot.md), 78 of 120 photos passed review filters. A separate sample accepted 164 of 240. Drawing 18 candidates at a time from that second sample produced a full five-round game in 997 of 1,000 simulations. These figures measure selection yield. They cannot establish the camera angle of every photograph.
 
 ### Storage and recovery
 
-The museum hosts the originals. The app processes them in memory. The server shares the current exhibition’s six prepared images across players and can prepare tomorrow’s set during the final half hour. Practice sessions expire after 20 minutes of inactivity or at midnight UTC. API responses use `no-store`. The browser can cache original images opened in the inspection dialog under the museum’s own headers.
+The museum hosts the originals. The app processes them in memory. When self-hosting, the Node server shares the current exhibition’s six prepared images across players and can prepare tomorrow’s set during the final half hour. Practice sessions expire after 20 minutes of inactivity or at midnight UTC. API responses use `no-store`. The browser can cache original images opened in the inspection dialog under the museum’s own headers.
 
-The server saves a small daily recovery marker with the date, edition, theme, selection seed, version and fingerprint. It contains no photograph, mask, URL, object ID or measurement. A restart rebuilds the game and checks the fingerprint. If the result changed, the server pauses that edition and retries. This prevents two players receiving different answers for the same day.
+The Node server saves a small daily recovery marker with the date, edition, theme, selection seed, version and fingerprint. It contains no photograph, mask, URL, object ID or measurement. A restart rebuilds the game and checks the fingerprint. If the result changed, the server pauses that edition and retries. This prevents two players receiving different answers for the same day.
 
-The browser stores unfinished daily guesses, stamps and scores locally. Practice stays in memory. Players can clear their passport. Share result opens the device’s sharing menu, copies the scorecard if sharing is unavailable or shows selectable text if clipboard access is blocked. Links use the current origin, so a link from localhost works only on the local machine.
+The browser saves the current streak, the last completed date and today’s game locally. Practice stays in memory. Clearing site data resets the streak. Share result opens the device’s sharing menu, copies the scorecard if sharing is unavailable or shows selectable text if clipboard access is blocked. Links use the current origin, so a link from localhost works only on the local machine.
 
-## Hosting
+## Alternative hosting with Node
 
-Run one long-lived `npm start` process behind HTTPS at the site root. Serve the API and interface together. A static file host alone cannot run calibration. Keep the working directory, model and dependencies available to Node. Give the state directory persistent write access, bypass proxy caching for `/api/` and keep the same curation code and catalog through an open edition.
+Run one long-lived `npm start` process behind HTTPS at the site root. Serve the API and interface together. Use `npm run build` for this setup. The separate `build:pages` target runs calibration in the browser. Keep the working directory, model and dependencies available to Node. Give the state directory persistent write access, bypass proxy caching for `/api/` and keep the same curation code and catalog through an open edition.
 
 | Setting | Default | Purpose |
 | --- | --- | --- |

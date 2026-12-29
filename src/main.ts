@@ -4,12 +4,12 @@ import type { Today, Round } from './types.ts'
 import { esc } from './artwork.ts'
 import { score, type Pick, type Mark } from './rules.ts'
 import { getToday, getRound, Expired, newSeed } from './session.ts'
-import { readPassport, saveAnswer, resetPassport, PASSPORT_KEY, type Stamp } from './passport.ts'
+import { readProgress, saveAnswer, PROGRESS_KEY, type Result } from './progress.ts'
 import { shareText, copyText, shareResult } from './share.ts'
 import { question, mountStage, units } from './stage.ts'
 import { nav, icon } from './ui.ts'
 import {
-  help, inspection, passport, previous, results, practiceRooms, practiceResult, sessionNotice, zoomControls,
+  help, inspection, results, practiceRooms, practiceResult, sessionNotice, zoomControls,
 } from './visits.ts'
 
 const game = document.querySelector('main')!
@@ -21,19 +21,18 @@ const footer = document.querySelector('footer')!
 let controller = new AbortController()
 let today: Today | undefined
 let round: Round | undefined
-let book = readPassport()
+let progress = readProgress()
 let practice = ''
 let marks: Mark[] = []
 let locked = false
 let clockOffset = 0
 let openingTimer: number | undefined
 let message = ''
-let archived: Stamp | undefined
-let passportScroll = 0
+
 
 function inform(note = '') {
   message = note
-  notice.textContent = [message, book.persistent ? '' : sessionNotice].filter(Boolean).join(' ')
+  notice.textContent = [message, progress.persistent ? '' : sessionNotice].filter(Boolean).join(' ')
 }
 
 function release(container: HTMLElement) {
@@ -68,7 +67,7 @@ function display(html: string, focus = true) {
 }
 
 function chrome() {
-  header.innerHTML = nav(Boolean(practice))
+  header.innerHTML = nav(Boolean(practice), progress.streak)
   footer.innerHTML = `<a href="https://www.metmuseum.org/hubs/open-access" target="_blank" rel="noopener noreferrer">${icon('Landmark',16)} The Met Open Access ${icon('ArrowUpRight',13)}</a>
   <button data-do="about">About the museum</button>`
 }
@@ -114,12 +113,13 @@ async function openDay(changed = false, first = false) {
   try {
     const day = await getToday(signal)
     if (signal.aborted) return
-    const expired = changed || (!!book.run && book.run.date < day.date)
+    const expired = changed || (!!progress.run && progress.run.date < day.date)
     today = day
     updateClock(day)
-    book = readPassport(day)
-    inform(expired ? 'A new exhibition has opened at midnight UTC. Previous answers stay with their original day.' : '')
-    marks = book.run?.answers.map(a => a.mark) ?? []
+    progress = readProgress(day)
+    updateStreak()
+    inform(expired ? 'A new exhibition has opened at midnight UTC. Complete all five rounds to keep your streak.' : '')
+    marks = progress.run?.answers.map(a => a.mark) ?? []
     await advance(!first)
   } catch {
     if (!signal.aborted) failed()
@@ -128,9 +128,8 @@ async function openDay(changed = false, first = false) {
 
 async function advance(focus = true) {
   const signal = clear()
-  const stamp = book.stamps.find(s => !s.legacy && s.date === today?.date)
-  if (!practice && stamp && today) {
-    display(results(today, stamp), focus)
+  if (!practice && progress.result && today) {
+    display(results(today, progress.result), focus)
     countdown()
     return
   }
@@ -169,10 +168,10 @@ async function reveal(pick: Pick): Promise<Mark[] | undefined> {
   }
   const saved = await saveAnswer(current,current.index,{pick,mark})
   if (signal.aborted) return
-  book = saved
+  progress = saved
   const answers = saved.run?.answers
-  const stamp = saved.stamps.find(s => !s.legacy && s.date === current.date)
-  marks = stamp?.marks ?? answers?.map(a => a.mark) ?? []
+  updateStreak()
+  marks = saved.result?.marks ?? answers?.map(a => a.mark) ?? []
   if (marks.length !== current.index+1 || marks[current.index]?.points !== mark.points ||
     (answers && answers[current.index]?.pick.position !== pick.position)) {
     void openDay()
@@ -190,24 +189,19 @@ function beginPractice(room: number) {
   void advance()
 }
 
-function displayPassport(restore?: number) {
-  book = readPassport(today)
-  modal('Museum Passport', passport(book, today?.edition ?? book.stamps[0]?.edition ?? 1), 'passport')
-  if (restore) {
-    dialog.scrollTop = passportScroll
-    dialog.querySelector<HTMLElement>(`[data-do="history"][data-id="${restore}"]`)?.focus({preventScroll:true})
-  }
+function updateStreak() {
+  const streak = header.querySelector('.streak b')
+  if (streak) streak.textContent = String(progress.streak)
 }
 
-async function share(stamp: Stamp, container: Element) {
-  const text = shareText(stamp)
+async function share(result: Result, container: Element) {
+  const text = shareText(result)
   if (await shareResult(text) !== 'fallback') return
   const feedback = container.querySelector<HTMLElement>('.feedback')!
   if (await copyText(text)) {
     feedback.textContent = 'Result copied. Paste it to share.'
     return
   }
-  archived = stamp
   modal('Share result', `<p>Select and copy your scorecard to share it.</p>
     <textarea aria-label="Result text" readonly rows="10">${esc(text)}</textarea>
     <button class="primary" data-do="manual">${icon('Copy')} Copy text</button><p class="feedback" role="status"></p>`)
@@ -216,12 +210,11 @@ async function share(stamp: Stamp, container: Element) {
 
 const about = `<p>In the Pocket Museum of Scale, you compare real objects by their longest cataloged measurement. Every exhibition has six pieces and five rounds.</p>
   <p>Images and collection records come from <a href="https://www.metmuseum.org/hubs/open-access" target="_blank" rel="noopener noreferrer">The Metropolitan Museum of Art’s Open Access collection</a> (CC0). The museum hosts the photographs. Photos are isolated temporarily with U²-Net. The scale is based on catalog dimensions. This independent game is unaffiliated with The Met.</p>
-  <p>The daily game uses UTC. Stamps, scores and unfinished progress are saved in this browser. The game doesn’t save photos in your passport. Your browser may cache them normally.</p>
-  <p>Set in Fraunces, DM Sans and IBM Plex Mono, with icons from Lucide. <a href="/credits.txt" target="_blank" rel="noopener">Licenses</a></p>`
+  <p>The daily game uses UTC. This browser remembers your streak and today’s progress. Practice doesn’t affect your streak.</p>
+  <p>Set in Fraunces, DM Sans and IBM Plex Mono, with icons from Lucide. <a href="./credits.txt" target="_blank" rel="noopener">Licenses</a></p>`
 
 async function action(button: HTMLButtonElement) {
   const id = Number(button.dataset.id)
-  const stamp = book.stamps.find(s => (s.legacy ? -s.edition : s.edition) === id)
   switch (button.dataset.do) {
     case 'inspect':
       if (round) {
@@ -247,28 +240,12 @@ async function action(button: HTMLButtonElement) {
     case 'retry': if (practice) await advance(); else await openDay(); break
     case 'about': modal('About the museum', about); break
     case 'close': dialog.close(); break
-    case 'passport': displayPassport(id); break
-    case 'history':
-      if (stamp) {
-        passportScroll = dialog.scrollTop
-        modal(stamp.theme, previous(stamp))
-      }
-      break
-    case 'reset':
-      modal('Reset passport?', `<p>This erases your stamps, scores, streaks and daily progress in this browser. This can’t be undone.</p>
-        <div class="result-actions"><button class="secondary" data-do="passport">Cancel</button>
-        <button class="primary" data-do="confirm">Reset passport</button></div>`)
-      break
-    case 'confirm':
-      book = await resetPassport()
-      await openDay()
-      break
     case 'share':
-      if (stamp) await share(stamp, button.closest('main, dialog')!)
+      if (progress.result) await share(progress.result, game)
       break
     case 'manual':
-      if (archived) {
-        const copied = await copyText(shareText(archived))
+      if (progress.result) {
+        const copied = await copyText(shareText(progress.result))
         if (!copied) dialog.querySelector('textarea')?.select()
         dialog.querySelector('.feedback')!.textContent = copied ? 'Copied to clipboard.' : 'Text selected. Use your device’s Copy command.'
       }
@@ -283,7 +260,7 @@ document.addEventListener('click', event => {
     if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) dialog.close()
   }
 })
-dialog.onclose = () => { if (!dialog.open) { release(dialog); archived = undefined } }
+dialog.onclose = () => { if (!dialog.open) release(dialog) }
 document.addEventListener('error', event => {
   const item = event.target
   if (!(item instanceof Element)) return
@@ -305,8 +282,11 @@ document.addEventListener('error', event => {
   }
 }, true)
 window.addEventListener('storage', event => {
-  if (event.key && event.key !== PASSPORT_KEY) return
-  if (practice) book = readPassport(today)
+  if (event.key && event.key !== PROGRESS_KEY) return
+  if (practice) {
+    progress = readProgress(today)
+    updateStreak()
+  }
   else void openDay()
 })
 document.addEventListener('visibilitychange', async () => {

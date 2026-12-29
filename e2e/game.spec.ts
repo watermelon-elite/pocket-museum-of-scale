@@ -1,10 +1,10 @@
 import { test, expect, type Page } from '@playwright/test'
 import sharp from 'sharp'
 import type { Piece, Today } from '../src/types.ts'
-import { PASSPORT_KEY } from '../src/passport.ts'
+import { PROGRESS_KEY } from '../src/progress.ts'
 
 const select = (page: Page, action: string) => page.locator('[data-do="' + action + '"]').first()
-const storage = (page: Page) => page.evaluate(key => localStorage.getItem(key), PASSPORT_KEY)
+const storage = (page: Page) => page.evaluate(key => localStorage.getItem(key), PROGRESS_KEY)
 const positions = [2, 0, 0, 0, -0.22]
 const scores = [100, 25, 75, 50, 90]
 const pairs = [[0, 1], [2, 3], [4, 5], [3, 4], [1, 2]]
@@ -78,7 +78,7 @@ async function reveal(page: Page) {
   await expect(select(page, 'next')).toBeVisible()
 }
 
-test('a complete visit resumes, saves one stamp, shares no spoilers and resets only after confirmation', async ({ page }) => {
+test('a complete visit resumes, increments the streak once and shares no spoilers', async ({ page }) => {
   const state = await museum(page)
   await page.addInitScript(() => {
     Object.defineProperty(navigator, 'share', { value: undefined })
@@ -121,19 +121,18 @@ test('a complete visit resumes, saves one stamp, shares no spoilers and resets o
   await select(page, 'manual').click()
   await expect(page.locator('dialog .feedback')).toContainText('Text selected')
   await page.keyboard.press('Escape')
-  await select(page, 'passport').click()
-  await expect(page.locator('.stamps button')).toHaveCount(1)
-  await select(page, 'history').click()
-  await expect(page.locator('dialog .points strong')).toHaveText('340')
-  await page.locator('dialog [data-do=passport]').click()
-  await expect(select(page, 'history')).toBeFocused()
-  await page.keyboard.press('Escape')
-  await select(page, 'passport').click()
-  await select(page, 'reset').click()
-  expect(await storage(page)).not.toBeNull()
-  await select(page, 'confirm').click()
-  await expect(page.locator('#guess')).toBeEnabled()
-  expect(await storage(page)).toBeNull()
+  await expect(page.locator('.streak b')).toHaveText('1')
+  await expect(page.getByRole('button', { name: /passport/i })).toHaveCount(0)
+  await page.reload()
+  await expect(page.locator('.streak b')).toHaveText('1')
+  state.today = edition(2)
+  await page.reload()
+  await expect(page.locator('#guess')).toBeVisible()
+  await expect(page.locator('.streak b')).toHaveText('1')
+  state.today = edition(3)
+  await page.reload()
+  await expect(page.locator('#guess')).toBeVisible()
+  await expect(page.locator('.streak b')).toHaveText('0')
 })
 
 test('dragging is local, locks on first movement, and scrubbing replays the committed estimate', async ({ page }) => {
@@ -290,9 +289,7 @@ test('practice with blocked storage stays separate and can start another game', 
     await select(page, 'next').click()
   }
   await expect(select(page, 'again')).toBeVisible()
-  await select(page, 'passport').click()
-  await expect(page.locator('.empty')).toBeVisible()
-  await page.keyboard.press('Escape')
+  await expect(page.locator('.streak b')).toHaveText('0')
   await select(page, 'again').click()
   await expect(page.locator('#guess')).toBeEnabled()
   expect(new Set(state.practiceSeeds.slice(0, 5)).size).toBe(1)
@@ -362,23 +359,19 @@ test('animated reveal, unit switching, replay and resizing preserve a single sav
   expect(await storage(page)).toBe(saved)
 })
 
-test('legacy history remains accessible alongside a new slider result on the same date', async ({ page }) => {
-  await museum(page)
-  await page.addInitScript(({ key, day }) => {
-    const stamp = { ...day, streak: 1, marks: Array(5).fill({ object: true, gap: false }) }
-    localStorage.setItem(key, JSON.stringify({ stamps: [stamp], run: null }))
-  }, { key: PASSPORT_KEY, day: edition() })
-  await page.goto('/')
-  for (let i = 0; i < 5; i++) {
-    await reveal(page)
-    await select(page, 'next').click()
+test('the daily streak increases once at the end of each consecutive UTC day', async ({page}) => {
+  const state = await museum(page)
+  for (const day of [1,2]) {
+    state.today = edition(day)
+    await page.goto('/')
+    for (let i=0; i<5; i++) {
+      await expect(page.locator('.streak b')).toHaveText(String(day - 1))
+      await reveal(page)
+      await select(page, 'next').click()
+    }
+    await expect(page.locator('.streak b')).toHaveText(String(day))
+    await expect(page.locator('.points')).toContainText('/ 500')
   }
-  await expect(page.locator('.points')).toContainText('/ 500')
-  await select(page, 'passport').click()
-  await expect(page.locator('.stamps button')).toHaveCount(2)
-  await expect(page.locator('.stats b').nth(2)).toHaveText('1')
-  await page.locator('button[data-do="history"][data-id="-1"]').click()
-  await expect(page.locator('dialog .points')).toContainText('5 / 10')
 })
 
 test('accessible questions, instructions and scoring', async ({ page }) => {
@@ -409,7 +402,5 @@ test('accessible questions, instructions and scoring', async ({ page }) => {
   await select(page, 'next').click()
   await expect(page.locator('#score-summary')).toContainText('out of 500')
   await check()
-  await page.locator('.stamp-link').click()
-  await expect(page.locator('.stamps button')).toHaveCount(1)
-  await check()
+  await expect(page.locator('.streak b')).toHaveText('1')
 })

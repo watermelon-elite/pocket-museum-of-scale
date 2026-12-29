@@ -9,6 +9,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "build:pages": "tsc --noEmit && vite build --mode pages",
+    "schedule": "node --import tsx scripts/schedule.ts",
     "start": "node --import tsx serve.ts",
     "preview": "vite preview",
     "test": "node --import tsx --test tests/*.test.ts",
@@ -20,6 +22,7 @@
     "@fontsource/ibm-plex-mono": "^6.0.1",
     "lucide": "^1.96.0",
     "onnxruntime-node": "^1.31.1",
+    "onnxruntime-web": "1.31.1",
     "sharp": "^0.35.6",
     "tsx": "^4.23.16"
   },

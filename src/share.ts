@@ -1,15 +1,11 @@
 import { totals } from './rules.ts'
-import type { Stamp } from './passport.ts'
+import type { Result } from './progress.ts'
 
-export function shareText(stamp: Stamp, url = window.location.origin + window.location.pathname): string {
-  const square = (correct: boolean) => correct ? '🟩' : '⬜'
-  const grid = stamp.legacy
-    ? ['Object + gap', ...stamp.marks.map(({ object, gap }) => square(object) + square(gap))]
-    : stamp.marks.map(({ points }, index) => 'Round ' + (index + 1) + ' · ' + points + '/100')
+export function shareText(result: Result, url = window.location.origin + window.location.pathname): string {
   return [
-    'Pocket Museum #' + String(stamp.edition).padStart(3, '0') + ' · ' + stamp.theme,
-    totals(stamp.marks).score + ' of ' + (stamp.legacy ? 10 : 500) + ' · ' + stamp.streak + '-day streak',
-    ...grid,
+    'Pocket Museum #' + String(result.edition).padStart(3, '0') + ' · ' + result.theme,
+    totals(result.marks).score + ' of 500 · ' + result.streak + '-day streak',
+    ...result.marks.map(({ points }, index) => 'Round ' + (index + 1) + ' · ' + points + '/100'),
     url,
   ].join('\n')
 }

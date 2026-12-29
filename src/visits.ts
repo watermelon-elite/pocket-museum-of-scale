@@ -1,5 +1,5 @@
 import { esc, photo } from './artwork.ts'
-import { stats, type Passport, type Stamp } from './passport.ts'
+import type { Result } from './progress.ts'
 import { totals, type Mark } from './rules.ts'
 import { rooms } from './themes.ts'
 import type { Piece, Today } from './types.ts'
@@ -8,43 +8,24 @@ import { dayNumber, fullDate, icon, localTime, sun, type Glyph } from './ui.ts'
 const emblems: Glyph[] = ['LibraryBig', 'Bird', 'Gem', 'Amphora', 'Swords', 'Landmark', 'Music', 'Armchair', 'Coffee']
 export const sessionNotice = 'Storage is unavailable. You can play and share, but this visit will only last while the page is open.'
 
-function seal(stamp: Stamp) {
-  const index = rooms.findIndex(([, theme]) => theme === stamp.theme)
-  return `<span class="seal ink-${stamp.edition % 3}">
-    <span>Pocket Museum</span>${icon(emblems[index] || 'Flower2', 34)}
-    <span>${esc(fullDate(stamp.date))}</span></span>`
-}
-
-function stampID(s: Stamp) { return s.legacy ? -s.edition : s.edition }
-
-function grid(marks: Mark[], legacy=false) {
+function grid(marks: Mark[]) {
   const { score } = totals(marks)
   return `<div class="summary">
-    <div class="points"><strong>${score}</strong> / ${legacy ? 10 : 500}</div>
+    <div class="points"><strong>${score}</strong> / 500</div>
     <ol aria-label="Round scores" class="round-scores">${marks.map(({points},i) =>
-      `<li><small><span class="sr">Round </span>${i+1}</small><b class="${points === (legacy ? 2 : 100) ? 'perfect' : ''}">${points}</b><span class="sr"> points</span></li>`
+      `<li><small><span class="sr">Round </span>${i+1}</small><b class="${points === 100 ? 'perfect' : ''}">${points}</b><span class="sr"> points</span></li>`
     ).join('')}</ol>
   </div>`
 }
 
-function shareButtons(stamp: Stamp) {
-  return `<div class="result-actions">
-    <button class="primary" data-do="share" data-id="${stampID(stamp)}">${icon('Share2')} Share result</button>
-  </div><div role="status" class="feedback"></div>`
-}
-
-export function results(today: Today, stamp: Stamp) {
+export function results(today: Today, result: Result) {
   return `<section class="results">
-    <div class="eyebrow">${sun} Daily exhibition #${dayNumber(stamp.edition)} · ${esc(stamp.theme)}</div>
+    <div class="eyebrow">${sun} Daily exhibition #${dayNumber(result.edition)} · ${esc(result.theme)}</div>
     <h1 tabindex="-1" aria-describedby="score-summary">Visit <em>complete!</em></h1>
-    <p class="sr" id="score-summary">${esc(fullDate(stamp.date))}. ${totals(stamp.marks).score} out of 500. ${stamp.streak}-day streak.</p>
-    <div class="ticket">
-      <button class="stamp-link" data-do="passport" title="View passport"><span class="sr">View passport</span>
-        ${seal(stamp)}<span>${stamp.streak}-day streak ${icon('ArrowUpRight',14)}</span>
-      </button>
-      ${grid(stamp.marks, stamp.legacy)}
-    </div>
-    ${shareButtons(stamp)}
+    <p class="sr" id="score-summary">${esc(fullDate(result.date))}. ${totals(result.marks).score} out of 500. ${result.streak}-day streak.</p>
+    <div class="ticket">${grid(result.marks)}</div>
+    <div class="result-actions"><button class="primary" data-do="share">${icon('Share2')} Share result</button></div>
+    <div role="status" class="feedback"></div>
     <p>Next exhibition at ${esc(localTime(today.closes))} <span id="countdown"></span></p>
     <button class="text-link" data-do="practice">${icon('Shuffle',17)} Keep playing in practice</button>
   </section>`
@@ -55,7 +36,7 @@ export function practiceResult(marks: Mark[], theme: string) {
     <div class="eyebrow">${sun} Practice · ${esc(theme)}</div>
     <h1 tabindex="-1" aria-describedby="score-summary">Practice <em>complete!</em></h1>
     <p class="sr" id="score-summary">${totals(marks).score} out of 500.</p>
-    <div class="ticket practice-ticket">${grid(marks)}</div>
+    <div class="ticket">${grid(marks)}</div>
     <div class="result-actions">
       <button class="primary" data-do="again">Play again ${icon('RotateCcw', 17)}</button>
       <button class="secondary" data-do="practice">Change room</button>
@@ -68,29 +49,6 @@ export function practiceRooms(current?: string) {
   <div class="rooms">${rooms.map(([,name],i) => name === current
     ? `<button data-do="close" aria-current="true">${icon(emblems[i],20)}${name}<span class="sr">Current room</span>${icon('Check',16)}</button>`
     : `<button data-do="room" data-id="${i}">${icon(emblems[i],20)}${name}${icon('ChevronRight',16)}</button>`).join('')}</div>`
-}
-
-export function passport(book: Passport, edition: number) {
-  const { current, best, visits, average, perfect, objects } = stats(book.stamps, edition)
-  return `<div class="stats">${[
-    [current, 'Day streak'], [best, 'Best streak'], [visits, 'Visits'],
-    [visits ? Math.round(average) + '/500' : '—', 'Average'], [perfect, 'Perfect games'], [objects, 'Objects seen'],
-  ].map(([n,title]) => `<div><b>${n}</b>${title}</div>`).join('')}</div>
-  <h3>Exhibition stamps</h3>
-  ${!visits ? `<div class="empty">${icon('BookOpen', 32)}<p>Finish today’s five rounds to earn your first stamp. Every score counts.</p></div>` :
-    `<div class="stamps">${book.stamps.map(stamp => `<button data-do="history" data-id="${stampID(stamp)}">
-      ${seal(stamp)}<strong>${esc(stamp.theme)}</strong>
-      <span>${totals(stamp.marks).score}/${stamp.legacy ? 10 : 500}</span></button>`).join('')}</div>`}
-    <p class="note">${book.persistent ? 'This browser saves your progress, stamps and scores. Clearing its site data erases your passport.' : sessionNotice}</p>
-    ${visits || book.run ? '<button class="text-link" data-do="reset">Reset passport</button>' : ''}`
-}
-
-export function previous(stamp: Stamp) {
-  return `<div class="older">
-    <p>Daily #${dayNumber(stamp.edition)} · ${esc(fullDate(stamp.date))} · ${stamp.streak}-day streak</p>
-    ${grid(stamp.marks, stamp.legacy)} ${shareButtons(stamp)}
-    <button class="text-link" data-do="passport" data-id="${stampID(stamp)}">${icon('ArrowLeft', 16)} Back to passport</button>
-    </div>`
 }
 
 export function help(today?: Today) {
@@ -106,7 +64,7 @@ export function help(today?: Today) {
     <details><summary>Tap and keyboard controls</summary>
       <p class="note">Tap either track or use the arrow keys. Page Up and Page Down move one full tick. Enter moves from the balance to the reveal slider, then reveals the answer or switches views.</p>
     </details>
-    <p>Finish all five daily rounds to earn a stamp. ${today ? 'The next game opens at ' + esc(localTime(today.closes)) + '.' : 'A new game opens at midnight UTC.'}</p>`
+    <p>Finish all five daily rounds to earn a result. ${today ? 'The next game opens at ' + esc(localTime(today.closes)) + '.' : 'A new game opens at midnight UTC.'}</p>`
 }
 
 export function inspection(piece: Piece) {

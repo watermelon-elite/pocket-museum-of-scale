@@ -14,9 +14,17 @@ async function fetchAPI<T>(endpoint: string, signal?: AbortSignal) {
   return await response.json() as T
 }
 
-export const getToday = (signal?: AbortSignal) => fetchAPI<Today>('today',signal)
+export async function getToday(signal?: AbortSignal) {
+  if (import.meta.env.MODE === 'pages') return (await import('./pages.ts')).today(signal)
+  return fetchAPI<Today>('today',signal)
+}
 
 export async function getRound(date: string, index: number, practiceSeed: string, signal: AbortSignal) {
+  if (import.meta.env.MODE === 'pages') {
+    const next = await (await import('./pages.ts')).round(date,index,practiceSeed,signal)
+    if (next.date !== date) throw new Expired()
+    return next
+  }
   const params = new URLSearchParams({ date, index: String(index) })
   if (practiceSeed) params.set('practice', practiceSeed)
   const round = await fetchAPI<Round>('round?' + params, signal)
