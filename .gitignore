@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.museum/
+test-results/
+playwright-report/
+.DS_Store
+.env*
+__pycache__/
+*.py[cod]
+/Pocket Museum of Scale - *Build Plan.*

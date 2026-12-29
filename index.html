@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="theme-color" content="#f8f5ec" />
+    <meta name="description" content="A daily guessing game with real museum objects. Compare six works, reveal their true scale and collect a passport stamp." />
+    <link rel="icon" href="/museum.svg" type="image/svg+xml" />
+    <title>Pocket Museum of Scale</title>
+  </head>
+  <body>
+    <header><div class="mast">
+      <div class="identity"><img src="/museum.svg" width="39" height="39" alt=""><span>Pocket Museum <i>of Scale</i></span></div>
+      <nav aria-label="Museum"></nav>
+    </div></header>
+    <aside id="notice" role="status"></aside>
+    <main id="game"><p class="loading">Opening the exhibition…</p></main>
+    <footer></footer>
+    <dialog aria-labelledby="modal-title"></dialog>
+    <noscript>Enable JavaScript to compare the objects and collect stamps.</noscript>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
