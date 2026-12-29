@@ -223,7 +223,7 @@ export function measureForeground(
   const span = axisSpan(piece, width, height)
   if (!span || tilted(box, imageWidth) || pedestal(box, imageWidth)) return
   const pixels = matte(box, imageWidth, data, saliency)
-  if (pixels) return { width, height, span, pixels }
+  if (pixels) return { left: box.x, top: box.y, width, height, span, pixels }
 }
 
 

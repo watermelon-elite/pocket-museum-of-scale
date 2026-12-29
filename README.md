@@ -18,7 +18,11 @@ Pocket Museum of Scale is a daily game about the size of real museum objects. St
 
 [GitHub Pages](https://watermelon-elite.github.io/pocket-museum-of-scale/) serves the public game over HTTPS. A [workflow](.github/workflows/pages.yml) tests the game, checks the photographs and publishes a rolling three-day schedule with museum metadata only. It runs after pushes to main and daily at 06:17 UTC. The next two exhibitions are prepared early to tolerate scheduling delays. Existing dates keep their published pairs. A deterministic catalog draw covers missed updates once the schedule runs out.
 
-The browser reads the UTC date from the device and downloads museum photographs directly from The Met. A dedicated worker runs the bundled model using ONNX Runtime Web. This keeps image data out of Git and the published files. Initial loading includes a WebAssembly runtime and the 4.6 MB model. Subsequent rounds reuse the worker. Both the model and the runtime are served from the game’s own origin.
+The browser checks the UTC date and downloads the current photographs directly from The Met. Each deployment also prepares small, temporary outlines for the three scheduled exhibitions and the opening game of each practice room. Each outline contains opacity, crop coordinates, a measured span and the fingerprint of its source photo. No color samples or photographs go into the deployment. The browser downloads only today’s sheet and any practice room you open. The full catalog loads on demand.
+
+While you play, the game fetches and decodes the next pair. It keeps just one round ahead and skips preloading when the browser reports Data Saver mode. A room change or midnight rollover cancels outstanding work. Quick moves reuse the same pending request.
+
+The page uses the original browser model if an outline is missing or a photograph has changed. Later practice games also use that model to pick from all 800 objects. This fallback downloads the WebAssembly runtime and the 4.6 MB model, so those visits can take longer on mobile.
 
 To verify this build locally, use Node.js 24, npm, Google Chrome and a network connection.
 
@@ -26,10 +30,13 @@ To verify this build locally, use Node.js 24, npm, Google Chrome and a network c
 npm ci
 npm run build:pages
 npm run schedule
+npm run practice
 node scripts/check-pages.mjs
 ```
 
 The last command serves a local copy and plays all 15 scheduled rounds plus a practice round. To check a public deployment, pass its full URL as the last argument instead. Run `npm run preview -- --mode pages` for interactive local testing of the Pages build.
+
+To benchmark the live game, run `npm run measure:pages`. The script uses a fresh mobile Chrome profile with 80 ms of simulated latency, 8 Mbps download speed and 3× CPU throttling. It starts the clock at navigation or a tap on Next, waits for the new pair to decode and paint, and allows two seconds of play before advancing. For a local preview, append `-- http://127.0.0.1:4173/pocket-museum-of-scale/`. This simulation does not predict performance on every phone.
 
 ## Run the Node server locally
 
@@ -85,7 +92,7 @@ In the [photo pilot](scripts/vision-pilot.md), 78 of 120 photos passed review fi
 
 ### Storage and recovery
 
-The museum hosts the originals. The app processes them in memory. When self-hosting, the Node server shares the current exhibition’s six prepared images across players and can prepare tomorrow’s set during the final half hour. Practice sessions expire after 20 minutes of inactivity or at midnight UTC. API responses use `no-store`. The browser can cache original images opened in the inspection dialog under the museum’s own headers.
+The museum hosts the originals. The app processes them in memory. GitHub Pages replaces the temporary outline files with each release. They live in the build output, outside the Git repository and browser progress. The upload artifact has a one-day retention period. When self-hosting, the Node server shares the current exhibition’s six prepared images across players and can prepare tomorrow’s set during the final half hour. Practice sessions expire after 20 minutes of inactivity or at midnight UTC. API responses use `no-store`. The browser can cache original images opened in the inspection dialog under the museum’s own headers.
 
 The Node server saves a small daily recovery marker with the date, edition, theme, selection seed, version and fingerprint. It contains no photograph, mask, URL, object ID or measurement. A restart rebuilds the game and checks the fingerprint. If the result changed, the server pauses that edition and retries. This prevents two players receiving different answers for the same day.
 

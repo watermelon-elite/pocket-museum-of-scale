@@ -3,7 +3,8 @@ import './balance.css'
 import type { Today, Round } from './types.ts'
 import { esc } from './artwork.ts'
 import { score, type Pick, type Mark } from './rules.ts'
-import { getToday, getRound, Expired, newSeed } from './session.ts'
+import { getToday, Expired, newSeed } from './session.ts'
+import { createPreloader } from './preload.ts'
 import { readProgress, saveAnswer, PROGRESS_KEY, type Result } from './progress.ts'
 import { shareText, copyText, shareResult } from './share.ts'
 import { question, mountStage, units } from './stage.ts'
@@ -17,6 +18,7 @@ const header = document.querySelector('nav')!
 const dialog = document.querySelector('dialog')!
 const notice = document.querySelector<HTMLElement>('#notice')!
 const footer = document.querySelector('footer')!
+const upcoming = createPreloader()
 
 let controller = new AbortController()
 let today: Today | undefined
@@ -44,22 +46,35 @@ function release(container: HTMLElement) {
   container.replaceChildren()
 }
 
-function clear() {
+function clear(transitioning = false) {
   controller.abort()
   controller = new AbortController()
   if (dialog.open) dialog.close()
   release(dialog)
-  release(game)
+  // Keep the last frame on screen until its successor or a delayed loader
+  // replaces it. Inert controls cannot advance a second time while waiting.
+  game.inert = transitioning
+  if (!transitioning) {
+    upcoming.reset()
+    release(game)
+  }
   round = undefined
   locked = false
   return controller.signal
 }
 
-function display(html: string, focus = true) {
+function display(html: string, focus = true, images?: HTMLImageElement[]) {
   release(game)
+  game.inert = false
   game.removeAttribute('style')
   game.className = ''
-  game.innerHTML = html
+  if (images) {
+    // A template keeps sources inert while we transfer the decoded nodes.
+    const template = document.createElement('template')
+    template.innerHTML = html
+    template.content.querySelectorAll('.specimen img').forEach((img, i) => img.replaceWith(images[i]))
+    game.append(template.content)
+  } else game.innerHTML = html
   if (focus && !dialog.open) {
     window.scrollTo({ top: 0, behavior: 'instant' })
     game.querySelector('h1')?.focus({ preventScroll: true })
@@ -127,26 +142,42 @@ async function openDay(changed = false, first = false) {
 }
 
 async function advance(focus = true) {
-  const signal = clear()
+  if (round && marks.length && expired(round)) return void openDay(true)
+  const signal = clear(true)
   if (!practice && progress.result && today) {
+    upcoming.reset()
     display(results(today, progress.result), focus)
     countdown()
     return
   }
-  display(practice && !marks.length ? '<div class="loading" role="status">Preparing your collection…<small>Checking silhouettes and matching measurements.</small></div>' : '<p class="loading" role="status">Arranging the next pair…</p>', false)
+  const loader = window.setTimeout(() => {
+    if (signal.aborted) return
+    display(practice && !marks.length ? '<div class="loading" role="status">Preparing your collection…<small>Checking silhouettes and matching measurements.</small></div>' : '<p class="loading" role="status">Arranging the next pair…</p>', false)
+  }, 180)
   try {
     const date = practice || !today ? new Date(Date.now() + clockOffset).toISOString().slice(0,10) : today.date
-    const next = await getRound(date, marks.length, practice, signal)
+    const { round: next, images } = await upcoming.take(date, marks.length, practice, signal)
     if (signal.aborted) return
+    // A preloaded response may be minutes old. Keep the original server
+    // clock and midnight timer, even if the tab has been asleep.
+    if (!today && next.index === 0) updateClock(next)
+    if (expired(next)) return void openDay(true)
     round = next
-    updateClock(next)
-    display(question(next, marks), focus)
+    display(question(next, marks), focus, images)
     mountStage(game,next,signal,reveal)
+    const connection = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection
+    upcoming.warm(next, practice, connection?.saveData)
   } catch (e) {
     if (signal.aborted) return
-    if (e instanceof Expired) await openDay(true)
+    if (e instanceof Expired) void openDay(true)
     else failed()
+  } finally {
+    window.clearTimeout(loader)
   }
+}
+
+function expired(day: Today) {
+  return Date.now() + clockOffset >= Date.parse(day.closes)
 }
 
 async function reveal(pick: Pick): Promise<Mark[] | undefined> {
@@ -154,9 +185,9 @@ async function reveal(pick: Pick): Promise<Mark[] | undefined> {
   locked = true
   const current = round
   const signal = controller.signal
-  // The clock is synchronized on entry, on each round and on visibility
-  // changes. No server or model work is required during either gesture.
-  if (Date.now() + clockOffset >= Date.parse(current.closes)) {
+  // The clock is synchronized on entry and on visibility changes.
+  // No server or model work is required during either gesture.
+  if (expired(current)) {
     void openDay(true)
     return
   }
@@ -182,6 +213,7 @@ async function reveal(pick: Pick): Promise<Mark[] | undefined> {
 }
 
 function beginPractice(room: number) {
+  upcoming.reset()
   practice = newSeed(room)
   marks = []
   chrome()
@@ -283,6 +315,7 @@ document.addEventListener('error', event => {
 }, true)
 window.addEventListener('storage', event => {
   if (event.key && event.key !== PROGRESS_KEY) return
+  upcoming.reset()
   if (practice) {
     progress = readProgress(today)
     updateStreak()

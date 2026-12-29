@@ -40,18 +40,25 @@ function edition(n = 1): Today {
 }
 
 async function museum(page: Page) {
-  const state = { today: edition(), pause: false, practiceSeeds: [] as string[], photos: 0 }
+  const state = {
+    today: edition(), pause: false, practiceSeeds: [] as string[], photos: 0,
+    requests: [] as number[], holdSecond: undefined as Promise<void> | undefined,
+  }
   await page.route('https://*.metmuseum.org/**', route => {
     state.photos++
     return route.abort()
   })
-  await page.route('**/api/**', route => {
+  await page.route('**/api/**', async route => {
     const { pathname, searchParams } = new URL(route.request().url())
     if (pathname === '/api/today') return route.fulfill({ json: state.today })
     if (searchParams.get('date') !== state.today.date) return route.fulfill({ status: 409 })
-    if (state.pause) return route.fulfill({ status: 503 })
     const index = Number(searchParams.get('index'))
     const seed = searchParams.get('practice')
+    state.requests.push(index)
+    if (!seed && index === 1) {
+      if (state.pause) return route.fulfill({ status: 503 })
+      if (state.holdSecond) await state.holdSecond
+    }
     if (seed) state.practiceSeeds.push(seed)
     if (!pairs[index]) return route.fulfill({ status: 400 })
     const pair = pairs[index].map(i => pieces[i])
@@ -139,6 +146,7 @@ test('dragging is local, locks on first movement, and scrubbing replays the comm
   const state = await museum(page)
   await page.goto('/')
   await expect(page.locator('#guess')).toBeVisible()
+  await expect.poll(() => state.requests).toEqual([0, 1])
   await page.evaluate(async () => {
     await document.fonts.ready
     await Promise.all([...document.querySelectorAll('.specimen img')].map(el => (el as HTMLImageElement).decode()))
@@ -191,6 +199,84 @@ test('dragging is local, locks on first movement, and scrubbing replays the comm
   expect(calls).toEqual([])
   expect(state.photos).toBe(0)
   expect(await storage(page)).toBe(saved)
+})
+
+test('each pair is fetched once and the decoded next pair appears without a loading flash', async ({ page }) => {
+  const state = await museum(page)
+  await page.addInitScript(() => {
+    const decode = HTMLImageElement.prototype.decode
+    HTMLImageElement.prototype.decode = async function () {
+      await decode.call(this)
+      if (!this.isConnected) this.dataset.prepared = 'yes'
+    }
+  })
+  await page.goto('/')
+  await expect.poll(() => state.requests).toEqual([0, 1])
+  await reveal(page)
+  await page.evaluate(() => {
+    new MutationObserver(changes => {
+      for (const change of changes) {
+        if ([...change.addedNodes].some(n => n instanceof Element && n.matches('.loading'))) {
+          document.body.dataset.loader = 'seen'
+        }
+      }
+    }).observe(document.querySelector('main')!, { childList: true })
+  })
+  for (let index = 1; index < 5; index++) {
+    await select(page, 'next').click()
+    await expect(page.locator('.specimen img[data-prepared=yes]')).toHaveCount(2)
+    await expect(page.locator('.progress')).toContainText('Round ' + (index + 1))
+    await expect.poll(() => state.requests).toEqual([0, 1, 2, 3, 4].slice(0, index + 2))
+    await reveal(page)
+  }
+  await select(page, 'next').click()
+  await expect(page.locator('.points')).toBeVisible()
+  expect(state.requests).toEqual([0, 1, 2, 3, 4])
+  await expect(page.locator('body')).not.toHaveAttribute('data-loader', 'seen')
+})
+
+test('advancing during a pending preload waits for that request, then shows the next pair', async ({ page }) => {
+  const state = await museum(page)
+  let release!: () => void
+  state.holdSecond = new Promise(resolve => { release = resolve })
+  await page.goto('/')
+  await expect.poll(() => state.requests).toEqual([0, 1])
+  await reveal(page)
+  await select(page, 'next').click()
+  await expect(page.locator('main .loading')).toBeVisible()
+  expect(state.requests).toEqual([0, 1])
+  release()
+  await expect(page.locator('.progress')).toContainText('Round 2')
+  await expect.poll(() => state.requests).toEqual([0, 1, 2])
+})
+
+test('data saver fetches only the requested rounds', async ({ page }) => {
+  const state = await museum(page)
+  await page.addInitScript(() => Object.defineProperty(navigator, 'connection', { value: { saveData: true } }))
+  await page.goto('/')
+  await reveal(page)
+  expect(state.requests).toEqual([0])
+  await select(page, 'next').click()
+  await expect(page.locator('.progress')).toContainText('Round 2')
+  await reveal(page)
+  expect(state.requests).toEqual([0, 1])
+})
+
+test('a preloaded noon timestamp cannot extend a round beyond midnight', async ({ page }) => {
+  const state = await museum(page)
+  await page.clock.setFixedTime(new Date(state.today.now))
+  await page.goto('/')
+  await expect.poll(() => state.requests).toEqual([0, 1])
+  await reveal(page)
+  await page.clock.setFixedTime(new Date('2027-01-01T23:59:30Z'))
+  await select(page, 'next').click()
+  await expect(page.locator('.progress')).toContainText('Round 2')
+  state.today = edition(2)
+  await page.clock.setFixedTime(new Date('2027-01-02T00:00:30Z'))
+  await page.locator('#reality').press('Enter')
+  await expect(page.locator('#notice')).toContainText('new exhibition')
+  await expect(page.locator('.progress')).toContainText('Round 1')
+  await expect.poll(() => storage(page)).toBeNull()
 })
 
 test('keyboard controls, focus return, responsive case alignment and reduced motion', async ({ page }) => {
@@ -303,6 +389,7 @@ test('practice with blocked storage stays separate and can start another game', 
 
 test('two tabs agree, an unavailable round can be retried, and UTC rollover expires progress', async ({ page, context }) => {
   const state = await museum(page)
+  state.pause = true
   const twin = await context.newPage()
   await museum(twin)
   await Promise.all([page.goto('/'), twin.goto('/')])
@@ -310,9 +397,9 @@ test('two tabs agree, an unavailable round can be retried, and UTC rollover expi
   await reveal(page)
   await expect(twin.locator('.progress')).toContainText('Round 2')
   await twin.close()
-  state.pause = true
   await select(page, 'next').click()
   await expect(page.locator('h1')).toContainText('Gallery')
+  expect(state.requests).toEqual([0, 1, 1])
   state.pause = false
   await select(page, 'retry').click()
   await expect(page.locator('.progress')).toContainText('Round 2')

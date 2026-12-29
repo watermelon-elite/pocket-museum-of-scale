@@ -32,6 +32,8 @@ jobs:
         run: npm run schedule
         env:
           PREVIOUS_SCHEDULE_URL: https://watermelon-elite.github.io/pocket-museum-of-scale/schedule.json
+      - name: Prepare first visits to the practice rooms
+        run: npm run practice
       - uses: actions/upload-pages-artifact@v5
         with:
           path: dist

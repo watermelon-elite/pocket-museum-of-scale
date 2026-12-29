@@ -11,6 +11,8 @@
     "build": "tsc --noEmit && vite build",
     "build:pages": "tsc --noEmit && vite build --mode pages",
     "schedule": "node --import tsx scripts/schedule.ts",
+    "practice": "node --import tsx scripts/practice.ts",
+    "measure:pages": "node scripts/measure-pages.mjs",
     "start": "node --import tsx serve.ts",
     "preview": "vite preview",
     "test": "node --import tsx --test tests/*.test.ts",

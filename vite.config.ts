@@ -20,6 +20,16 @@ export default defineConfig(({mode}) => {
     worker: {format:'es'},
     plugins: pages ? [{
       name: 'public-gallery',
+      // Open the museum connection while parsing HTML. Fetch the small
+      // Pages adapter with the UI, leaving practice and inference lazy.
+      transformIndexHtml(_html, {bundle}) {
+        const entry = Object.values(bundle ?? {}).find(item =>
+          item.type === 'chunk' && item.facadeModuleId?.endsWith('/src/pages.ts'))
+        return [
+          {tag:'link', attrs:{rel:'preconnect',href:'https://images2.metmuseum.org',crossorigin:true}},
+          ...(entry ? [{tag:'link', attrs:{rel:'modulepreload',href: './' + entry.fileName, crossorigin:true}}] : []),
+        ]
+      },
       writeBundle() {
         mkdirSync('dist/models', {recursive:true})
         copyFileSync('models/u2netp.onnx', 'dist/models/u2netp.onnx')

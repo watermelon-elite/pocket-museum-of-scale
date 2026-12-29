@@ -1,10 +1,14 @@
-import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { mkdir, mkdtemp, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
-import { selectLive, validCutout } from '../server/met.ts'
+import sharp from 'sharp'
+import { makeMask } from '../server/mask.ts'
+import { MetClient, selectLive, validCutout } from '../server/met.ts'
 import { createPublisher, utcDate } from '../server/publication.ts'
+import { validMask, type Mask } from '../src/mask.ts'
 import { compare, MAX_RATIO } from '../src/rules.ts'
 import { rooms } from '../src/themes.ts'
 import type { Exhibition, Piece } from '../src/types.ts'
@@ -25,7 +29,7 @@ function label(value: string) {
 }
 
 // Project onto a small allowlist for newly curated and carried-over days.
-// A decoded photo, alpha mask, bounding box or pixel span is never exported.
+// Photos, alpha masks and pixel measurements never enter schedule.json.
 function metadata(piece: Piece, fresh: boolean): Piece {
   check(piece && typeof piece === 'object')
   const { id, title, clue, fact, axis, mm, image, source, theme, dimensions } = piece
@@ -70,6 +74,13 @@ function verified(game: Exhibition, fresh: boolean): Exhibition {
   return { date, edition, theme, pairs }
 }
 
+function program(entries: Exhibition[]): Exhibition[] {
+  check(Array.isArray(entries) && entries.length === 3)
+  const days = entries.map(entry => verified(entry, false))
+  for (let i = 1; i < days.length; i++) check(Date.parse(days[i].date) - Date.parse(days[i-1].date) === day)
+  return days
+}
+
 async function previous(url?: string): Promise<Exhibition[]> {
   if (!url) return []
   check(url === origin)
@@ -96,10 +107,7 @@ async function previous(url?: string): Promise<Exhibition[]> {
   } catch {
     throw new Error('Unable to read previous schedule.')
   }
-  check(value && Array.isArray(value.days) && value.days.length === 3)
-  const days = value.days.map((entry: Exhibition) => verified(entry, false))
-  for (let i = 1; i < days.length; i++) check(Date.parse(days[i].date) - Date.parse(days[i-1].date) === day)
-  return days
+  return program(value?.days)
 }
 
 export async function buildSchedule(now: number, previousUrl?: string, live = true) {
@@ -138,12 +146,63 @@ export async function buildSchedule(now: number, previousUrl?: string, live = tr
   }
 }
 
+export async function writeJson(path: string, text: string) {
+  await writeFile(path + '.tmp', text)
+  await rename(path + '.tmp', path)
+}
+
+export async function prepareMask(piece: Piece, client: MetClient, encode = makeMask) {
+  const bytes = await client.photo(piece.image)
+  if (!bytes) return
+  const mask = await encode(piece, bytes)
+  if (!validMask(mask, piece) || createHash('sha256').update(bytes).digest('hex') !== mask.sha256) return
+  // Even a valid grayscale PNG could include the original photograph's
+  // luminance. Only opacity may vary in a published sheet.
+  const { data, info } = await sharp(Buffer.from(mask.alpha, 'base64'), { limitInputPixels: 560 * 560 })
+    .raw().toBuffer({ resolveWithObject: true })
+  if (info.channels !== 4) return
+  for (let i = 0; i < data.length; i += 4) {
+    if (data[i] !== 255 || data[i + 1] !== 255 || data[i + 2] !== 255) return
+  }
+  return mask
+}
+
+export async function publishSchedule(schedule: { days: Exhibition[] }, directory: string, encode = makeMask) {
+  const days = program(schedule.days)
+  const text = JSON.stringify({ days })
+  check(Buffer.byteLength(text) <= limit)
+  await mkdir(directory, { recursive: true })
+  const client = new MetClient(AbortSignal.timeout(110_000))
+  const files = new Set<string>()
+  let count = 0
+  for (const { date, pairs } of days) {
+    const masks: Record<string, Mask> = {}
+    // The first three rounds cover all six objects. Share one throttled
+    // client, keep only two JPEGs in flight, and let missing entries fall
+    // back to browser inference without disrupting the shared program.
+    for (const pair of pairs.slice(0, 3)) {
+      const batch = await Promise.allSettled(pair.map(piece => prepareMask(piece, client, encode)))
+      for (const result of batch) {
+        if (result.status === 'fulfilled' && result.value) masks[result.value.id] = result.value
+      }
+    }
+    const name = `scale-${date}.json`
+    files.add(name)
+    count += Object.keys(masks).length
+    await writeJson(join(directory, name), JSON.stringify({ date, masks }))
+  }
+  // Running schedule twice without a clean build must not create an archive.
+  for (const name of await readdir(directory)) {
+    if (/^scale-\d{4}-\d{2}-\d{2}\.json(?:\.tmp)?$/.test(name) && !files.has(name)) {
+      await rm(join(directory, name), { force: true })
+    }
+  }
+  await writeJson(join(directory, 'schedule.json'), text)
+  return count
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const schedule = await buildSchedule(Date.now(), process.env.PREVIOUS_SCHEDULE_URL, process.env.MUSEUM_LIVE !== '0')
-  const text = JSON.stringify(schedule)
-  check(Buffer.byteLength(text) <= limit)
-  await mkdir('dist', { recursive: true })
-  await writeFile('dist/schedule.json.tmp', text)
-  await rename('dist/schedule.json.tmp', 'dist/schedule.json')
-  console.log('Verified three daily exhibitions, starting', schedule.days[0].date)
+  const count = await publishSchedule(schedule, 'dist')
+  console.log(`Verified three daily exhibitions starting ${schedule.days[0].date} with ${count}/18 temporary masks.`)
 }
