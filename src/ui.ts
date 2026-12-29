@@ -1,12 +1,12 @@
 import {
-  createElement, ArrowRight, ArrowUpRight, ArrowLeft, BookOpen, BookMarked, Check, ChevronRight,
+  createElement, ArrowRight, ArrowUpRight, ArrowLeft, BookOpen, BookMarked, Check, ChevronDown, ChevronRight,
   CircleHelp, Copy, Landmark, Minus, Plus, RotateCcw, Share2, Shuffle,
   X, ZoomIn, CalendarDays, LibraryBig, Ruler, Gem, Amphora,
   Swords, Music, Armchair, Coffee, Flower2, Bird,
 } from 'lucide'
 
 const glyphs = {
-  ArrowRight, ArrowUpRight, ArrowLeft, BookOpen, BookMarked, Check, ChevronRight,
+  ArrowRight, ArrowUpRight, ArrowLeft, BookOpen, BookMarked, Check, ChevronDown, ChevronRight,
   CircleHelp, Copy, Landmark, Minus, Plus, RotateCcw, Share2, Shuffle,
   X, ZoomIn, CalendarDays, LibraryBig, Ruler, Gem, Amphora,
   Swords, Music, Armchair, Coffee, Flower2, Bird,
@@ -33,11 +33,9 @@ export function localTime(closes: string) {
 export const sun = `<svg class="sun" width="21" height="21" viewBox="-12 -12 24 24" aria-hidden="true">
   ${Array.from({ length: 12 }, (_, i) => `<path d="M0 -2 V-11" stroke="currentColor" stroke-width="2.1" transform="rotate(${30 * i})"/>`).join('')}
   <circle r="3" fill="currentColor"/></svg>`
-export const names = { close: 'Close', double: 'Around double', triple: 'Triple or more' }
-export const bounds = { close: 'Under 1.5×', double: '1.5× to under 3×', triple: '3× or more' }
 export const nav = (practice: boolean) =>
   `<button data-do="help" aria-label="How to play">${icon('CircleHelp', 19)}<span>How to play</span></button>
    ${practice
-     ? `<button data-do="daily" aria-label="Daily game">${icon('CalendarDays', 19)}<span>Daily game</span></button>`
+     ? `<button data-do="daily" aria-label="Daily game">${icon('CalendarDays', 19)}<span>Daily<span class="wide"> game</span></span></button>`
      : `<button data-do="practice" aria-label="Practice">${icon('Shuffle', 18)}<span>Practice</span></button>`}
    <button class="passport-button" data-do="passport" aria-label="Passport">${icon('BookMarked', 18)}<span>Passport</span></button>`

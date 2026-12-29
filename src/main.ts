@@ -1,11 +1,12 @@
 import './style.css'
+import './balance.css'
 import type { Today, Round } from './types.ts'
 import { esc } from './artwork.ts'
-import { score, type Gap, type Side, type Mark } from './rules.ts'
+import { score, type Pick, type Mark } from './rules.ts'
 import { getToday, getRound, Expired, newSeed } from './session.ts'
 import { readPassport, saveAnswer, resetPassport, PASSPORT_KEY, type Stamp } from './passport.ts'
 import { shareText, copyText, shareResult } from './share.ts'
-import { question, answer, animateRuler, switchUnits } from './stage.ts'
+import { question, mountStage, units } from './stage.ts'
 import { nav, icon } from './ui.ts'
 import {
   help, inspection, passport, previous, results, practiceRooms, practiceResult, sessionNotice, zoomControls,
@@ -28,6 +29,7 @@ let clockOffset = 0
 let openingTimer: number | undefined
 let message = ''
 let archived: Stamp | undefined
+let passportScroll = 0
 
 function inform(note = '') {
   message = note
@@ -56,6 +58,8 @@ function clear() {
 
 function display(html: string, focus = true) {
   release(game)
+  game.removeAttribute('style')
+  game.className = ''
   game.innerHTML = html
   if (focus && !dialog.open) {
     window.scrollTo({ top: 0, behavior: 'instant' })
@@ -72,11 +76,11 @@ function chrome() {
 function modal(title: string, body: string, kind = '') {
   release(dialog)
   dialog.className = kind
-  dialog.innerHTML = `<div class="modal-top"><h2 id="modal-title">${esc(title)}</h2>
+  dialog.innerHTML = `<div class="modal-top"><h2 id="modal-title" tabindex="-1">${esc(title)}</h2>
     <button aria-label="Close" data-do="close">${icon('X',22)}</button></div>${body}`
   if (!dialog.open) dialog.showModal()
   dialog.scrollTop = 0
-  dialog.querySelector('button')?.focus({ preventScroll: true })
+  dialog.querySelector('h2')?.focus({ preventScroll: true })
 }
 
 function updateClock(day: Today) {
@@ -98,7 +102,7 @@ function failed() {
   display(`<div class="results"><h1 tabindex="-1">Gallery <em>paused</em></h1>
     <p>We couldn’t load this exhibition. Your saved answers are safe.</p>
     <button class="primary" data-do="retry">${icon('RotateCcw')} Try again</button>
-    <button class="text-link" data-do="practice">Practice instead</button></div>`)
+    <button class="text-link" data-do="practice">${practice ? "Change room" : "Practice instead"}</button></div>`)
 }
 
 async function openDay(changed = false, first = false) {
@@ -124,13 +128,13 @@ async function openDay(changed = false, first = false) {
 
 async function advance(focus = true) {
   const signal = clear()
-  const stamp = book.stamps.find(s => s.date === today?.date)
+  const stamp = book.stamps.find(s => !s.legacy && s.date === today?.date)
   if (!practice && stamp && today) {
     display(results(today, stamp), focus)
     countdown()
     return
   }
-  display('<p class="loading" role="status">Arranging the next pair…</p>', false)
+  display(practice && !marks.length ? '<div class="loading" role="status">Preparing your collection…<small>Checking silhouettes and matching measurements.</small></div>' : '<p class="loading" role="status">Arranging the next pair…</p>', false)
   try {
     const date = practice || !today ? new Date(Date.now() + clockOffset).toISOString().slice(0,10) : today.date
     const next = await getRound(date, marks.length, practice, signal)
@@ -138,6 +142,7 @@ async function advance(focus = true) {
     round = next
     updateClock(next)
     display(question(next, marks), focus)
+    mountStage(game,next,signal,reveal)
   } catch (e) {
     if (signal.aborted) return
     if (e instanceof Expired) await openDay(true)
@@ -145,60 +150,36 @@ async function advance(focus = true) {
   }
 }
 
-async function reveal(form: HTMLFormElement) {
+async function reveal(pick: Pick): Promise<Mark[] | undefined> {
   if (locked || !round) return
+  locked = true
   const current = round
-  const data = new FormData(form)
-  const side = data.get('object') as Side
-  const gap = data.get('gap') as Gap
-  const warning = form.querySelector('.validation')!
-  if (!side || !gap) {
-    warning.textContent = !side && !gap ? 'Choose an object and a size gap first.'
-      : !side ? 'Choose the bigger object first.' : 'Choose how much bigger it is first.'
-    form.querySelector<HTMLInputElement>(`[name="${side ? 'gap' : 'object'}"]`)?.focus()
+  const signal = controller.signal
+  // The clock is synchronized on entry, on each round and on visibility
+  // changes. No server or model work is required during either gesture.
+  if (Date.now() + clockOffset >= Date.parse(current.closes)) {
+    void openDay(true)
     return
   }
-
-  locked = true
-  const signal = controller.signal
-  form.inert = true
-  try {
-    const [a,b] = current.pair
-    const pick = { side, gap }
-    const mark = score(a.mm, b.mm, pick)
-    if (!practice) {
-      const fresh = await getToday(signal)
-      if (signal.aborted) return
-      if (fresh.date !== current.date || fresh.edition !== current.edition) return void openDay(true)
-      updateClock(fresh)
-      const saved = await saveAnswer(fresh, current.index, { pick, mark })
-      if (signal.aborted) return
-      book = saved
-      const answers = saved.run?.answers
-      const stamp = saved.stamps.find(s => s.date === fresh.date)
-      marks = stamp?.marks ?? answers?.map(a => a.mark) ?? []
-      const actual = marks[current.index]
-      if (marks.length !== current.index + 1 || !actual || actual.gap !== mark.gap || actual.object !== mark.object ||
-        (answers && answers[current.index].pick.gap !== gap)) return void openDay()
-      inform()
-    } else marks.push(mark)
-
-    if (!matchMedia('(prefers-reduced-motion: reduce)').matches && form.animate) {
-      try {
-        await form.animate([{ opacity:1 }, { opacity:0 }], { duration:150, fill:'forwards' }).finished
-      } catch { /* An unsupported effect must still lead to this round's answer. */ }
-    }
-    if (signal.aborted) return
-    display(answer(current, marks, pick))
-    animateRuler(game, false)
-  } catch (error) {
-    if (signal.aborted) return
-    if (error instanceof Expired) return void openDay(true)
-    if (marks.length > current.index) return void advance()
-    locked = false
-    form.inert = false
-    warning.textContent = 'Couldn’t check the exhibition. Try revealing again.'
+  const [a,b] = current.pair
+  const mark = score(a.mm,b.mm,pick)
+  if (practice) {
+    marks.push(mark)
+    return marks
   }
+  const saved = await saveAnswer(current,current.index,{pick,mark})
+  if (signal.aborted) return
+  book = saved
+  const answers = saved.run?.answers
+  const stamp = saved.stamps.find(s => !s.legacy && s.date === current.date)
+  marks = stamp?.marks ?? answers?.map(a => a.mark) ?? []
+  if (marks.length !== current.index+1 || marks[current.index]?.points !== mark.points ||
+    (answers && answers[current.index]?.pick.position !== pick.position)) {
+    void openDay()
+    return
+  }
+  inform()
+  return marks
 }
 
 function beginPractice(room: number) {
@@ -209,34 +190,38 @@ function beginPractice(room: number) {
   void advance()
 }
 
-function displayPassport() {
+function displayPassport(restore?: number) {
   book = readPassport(today)
   modal('Museum Passport', passport(book, today?.edition ?? book.stamps[0]?.edition ?? 1), 'passport')
+  if (restore) {
+    dialog.scrollTop = passportScroll
+    dialog.querySelector<HTMLElement>(`[data-do="history"][data-id="${restore}"]`)?.focus({preventScroll:true})
+  }
 }
 
-async function share(stamp: Stamp, copy: boolean, container: Element) {
+async function share(stamp: Stamp, container: Element) {
   const text = shareText(stamp)
-  if (!copy && await shareResult(text) !== 'fallback') return
+  if (await shareResult(text) !== 'fallback') return
   const feedback = container.querySelector<HTMLElement>('.feedback')!
-  if (copy && await copyText(text)) {
-    feedback.textContent = 'Copied to clipboard.'
+  if (await copyText(text)) {
+    feedback.textContent = 'Result copied. Paste it to share.'
     return
   }
   archived = stamp
-  modal('Share result', `<p>Copy the spoiler-free scorecard to share it with friends.</p>
+  modal('Share result', `<p>Select and copy your scorecard to share it.</p>
     <textarea aria-label="Result text" readonly rows="10">${esc(text)}</textarea>
     <button class="primary" data-do="manual">${icon('Copy')} Copy text</button><p class="feedback" role="status"></p>`)
   dialog.querySelector('textarea')?.select()
 }
 
 const about = `<p>In the Pocket Museum of Scale, you compare real objects by their longest cataloged measurement. Every exhibition has six pieces and five rounds.</p>
-  <p>Images and collection records come from <a href="https://www.metmuseum.org/hubs/open-access" target="_blank" rel="noopener noreferrer">The Metropolitan Museum of Art’s Open Access collection</a> (CC0). The museum hosts the photographs. This independent game is unaffiliated with The Met.</p>
+  <p>Images and collection records come from <a href="https://www.metmuseum.org/hubs/open-access" target="_blank" rel="noopener noreferrer">The Metropolitan Museum of Art’s Open Access collection</a> (CC0). The museum hosts the photographs. Photos are isolated temporarily with U²-Net. The scale is based on catalog dimensions. This independent game is unaffiliated with The Met.</p>
   <p>The daily game uses UTC. Stamps, scores and unfinished progress are saved in this browser. The game doesn’t save photos in your passport. Your browser may cache them normally.</p>
   <p>Set in Fraunces, DM Sans and IBM Plex Mono, with icons from Lucide. <a href="/credits.txt" target="_blank" rel="noopener">Licenses</a></p>`
 
 async function action(button: HTMLButtonElement) {
   const id = Number(button.dataset.id)
-  const stamp = book.stamps.find(s => s.edition === id)
+  const stamp = book.stamps.find(s => (s.legacy ? -s.edition : s.edition) === id)
   switch (button.dataset.do) {
     case 'inspect':
       if (round) {
@@ -246,13 +231,7 @@ async function action(button: HTMLButtonElement) {
         zoomControls(dialog)
       }
       break
-    case 'units':
-      if (round) switchUnits(game, round.pair, button)
-      break
-    case 'replay':
-      if (button.textContent === 'Skip') game.getAnimations({ subtree:true }).forEach(a => a.finish())
-      else animateRuler(game, true)
-      break
+    case 'units': if (round) units(game,round); break
     case 'next':
       if (practice && marks.length === 5) {
         const theme = round!.theme
@@ -261,15 +240,20 @@ async function action(button: HTMLButtonElement) {
       } else await advance()
       break
     case 'help': modal('How to play', help(today)); break
-    case 'practice': modal('Practice rooms', practiceRooms()); break
+    case 'practice': modal('Practice rooms', practiceRooms(practice && marks.length < 5 ? round?.theme : undefined)); break
     case 'room': beginPractice(id); break
     case 'again': beginPractice(Number(practice[0])); break
     case 'daily': await openDay(); break
     case 'retry': if (practice) await advance(); else await openDay(); break
     case 'about': modal('About the museum', about); break
     case 'close': dialog.close(); break
-    case 'passport': displayPassport(); break
-    case 'history': if (stamp) modal(stamp.theme, previous(stamp)); break
+    case 'passport': displayPassport(id); break
+    case 'history':
+      if (stamp) {
+        passportScroll = dialog.scrollTop
+        modal(stamp.theme, previous(stamp))
+      }
+      break
     case 'reset':
       modal('Reset passport?', `<p>This erases your stamps, scores, streaks and daily progress in this browser. This can’t be undone.</p>
         <div class="result-actions"><button class="secondary" data-do="passport">Cancel</button>
@@ -280,8 +264,7 @@ async function action(button: HTMLButtonElement) {
       await openDay()
       break
     case 'share':
-    case 'copy':
-      if (stamp) await share(stamp, button.dataset.do === 'copy', button.closest('main, dialog')!)
+      if (stamp) await share(stamp, button.closest('main, dialog')!)
       break
     case 'manual':
       if (archived) {
@@ -301,23 +284,6 @@ document.addEventListener('click', event => {
   }
 })
 dialog.onclose = () => { if (!dialog.open) { release(dialog); archived = undefined } }
-game.addEventListener('submit', event => { event.preventDefault(); void reveal(event.target as HTMLFormElement) })
-game.addEventListener('change', () => {
-  const form = game.querySelector('form')
-  if (form) form.querySelector('.validation')!.textContent = ''
-})
-// Match the empty space around portrait and landscape photographs to the
-// studio backdrop at their edges. The full image stays at its original ratio.
-function fitPhoto(image: HTMLImageElement) {
-  const box = image.closest<HTMLElement>('.photograph')
-  if (!box || !image.naturalWidth) return
-  box.classList.toggle('landscape', image.naturalWidth * box.clientHeight > image.naturalHeight * box.clientWidth)
-  box.style.setProperty('--backdrop', 'url(' + JSON.stringify(image.src) + ')')
-}
-document.addEventListener('load', e => {
-  if (e.target instanceof HTMLImageElement) fitPhoto(e.target)
-}, true)
-window.addEventListener('resize', () => game.querySelectorAll<HTMLImageElement>('.photograph img').forEach(fitPhoto))
 document.addEventListener('error', event => {
   const item = event.target
   if (!(item instanceof Element)) return
@@ -325,11 +291,6 @@ document.addEventListener('error', event => {
   if (holder) {
     holder.classList.add('missing')
     const fallback = holder.querySelector<HTMLElement>('.no-image')!
-    const button = holder.closest('button')
-    if (button) {
-      fallback.textContent = 'Retry'
-      button.setAttribute('aria-label', 'Retry photo for ' + button.getAttribute('aria-label')?.slice(8))
-    }
     if (holder.classList.contains('full-photo')) {
       const tools = dialog.querySelector<HTMLElement>('.tools')!
       const retry = document.createElement('button')

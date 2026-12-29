@@ -23,8 +23,8 @@ Object.defineProperty(globalThis, 'window', { value: browser, configurable: true
 function day(edition: number, date = edition): Edition {
   return { edition, date: '2026-12-' + String(date).padStart(2, '0'), theme: 'Animal Shapes' }
 }
-const miss: Answer = { pick: { side: 'left', gap: 'close' }, mark: { object: false, gap: false } }
-const hit: Answer = { pick: { side: 'right', gap: 'double' }, mark: { object: true, gap: true } }
+const miss: Answer = { pick: { position: -3 }, mark: { points: 0 } }
+const hit: Answer = { pick: { position: 1.25 }, mark: { points: 100 } }
 
 async function finish(today: Edition, answer: Answer) {
   for (let i = 0; i < 5; i++) await saveAnswer(today, i, answer)
@@ -43,7 +43,7 @@ test('saved progress contains only choices and marks, then drops choices after r
   assert.equal(run, null)
   assert.equal(stamps.length, 1)
   assert.deepEqual(stamps[0]?.marks, Array(5).fill(hit.mark))
-  assert.doesNotMatch(storage.get(PASSPORT_KEY)!, /pick|double|answers|right|photo|source|420|pair|museum\.example/)
+  assert.doesNotMatch(storage.get(PASSPORT_KEY)!, /pick|position|answers|photo|source|420|pair|museum\.example/)
 })
 
 test('a repeated reveal or stale tab cannot add points or stamps', async () => {
@@ -80,7 +80,7 @@ test('stats use unique editions, bridge closed dates, and keep historical streak
   const { stamps } = await finish(day(2, 3), hit)
   assert.equal(stamps[0]?.streak, 2)
   assert.deepEqual(stats([...stamps, ...stamps], 3), {
-    current: 2, best: 2, visits: 2, average: 5, perfect: 1, objects: 12,
+    current: 2, best: 2, visits: 2, average: 250, perfect: 1, objects: 12,
   })
   assert.equal(stats(stamps, 4).current, 0)
   const latest = await finish(day(4, 5), hit)
@@ -102,6 +102,45 @@ test('unreadable data cannot make the game unplayable, and valid stamps survive 
     run: { ...day(2), answers: [miss, {}] },
   }))
   assert.deepEqual(readPassport(), { stamps: [stamp], run: null, persistent: true })
+})
+
+test('older scores retain their ten-point scale, history and streak across a same-day upgrade', async () => {
+  const old = (edition: number, correct: boolean) => ({
+    ...day(edition), streak: edition, marks: Array(5).fill({ object: true, gap: correct }),
+  })
+  storage.set(PASSPORT_KEY, JSON.stringify({ stamps: [old(2, false), old(1, true)], run: null }))
+  const initial = readPassport(day(2))
+  assert.equal(initial.stamps[0]?.legacy, true)
+  assert.deepEqual(initial.stamps[0]?.marks[0], { object: true, gap: false, points: 1 })
+  assert.deepEqual(stats(initial.stamps, 2), {
+    current: 2, best: 2, visits: 2, average: 375, perfect: 1, objects: 12,
+  })
+  await saveAnswer(day(2), 0, miss)
+  assert.deepEqual(readPassport(day(2)).run?.answers, [miss])
+  await finish(day(2), miss)
+  const history = readPassport(day(2)).stamps
+  assert.deepEqual(history.map(s => [s.edition, Boolean(s.legacy), s.streak]), [
+    [2, false, 2], [2, true, 2], [1, true, 1],
+  ])
+  assert.deepEqual(stats(history, 2), {
+    current: 2, best: 2, visits: 2, average: 250, perfect: 1, objects: 12,
+  })
+  assert.deepEqual((await finish(day(2), hit)).stamps, history)
+  assert.equal((await finish(day(3), hit)).stamps[0]?.streak, 3)
+})
+
+test('old partial runs restart and invalid slider answers cannot be saved', async () => {
+  const previous = { pick: { side: 'left', gap: 'close' }, mark: { object: true, gap: false } }
+  storage.set(PASSPORT_KEY, JSON.stringify({ stamps: [], run: { ...day(3), answers: [previous] } }))
+  assert.equal(readPassport(day(3)).run, null)
+  for (const position of [NaN, Infinity, 3.01, -3.01]) {
+    await assert.rejects(saveAnswer(day(3), 0, { ...hit, pick: { position } }), TypeError)
+  }
+  for (const points of [NaN, Infinity, -1, 3.5, 101]) {
+    await assert.rejects(saveAnswer(day(3), 0, { ...hit, mark: { points } }), TypeError)
+  }
+  const fresh = await saveAnswer(day(3), 0, hit)
+  assert.deepEqual(fresh.run?.answers, [hit])
 })
 
 test('blocked Web Locks fall back to ordinary storage without losing or doubling a round', async t => {

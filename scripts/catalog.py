@@ -28,12 +28,12 @@ OUTPUT = Path(__file__).resolve().parents[1] / "catalog/pieces.json"
 OPENING = [560634, 544227, 570708, 59214, 570747, 312487]
 # Six worked examples verified directly with the Collection API.
 OPENING_PIECES = [
-  {"id": 560634, "title": "Cat Amulet", "clue": "Faience", "fact": "Egypt · 664–30 BCE", "axis": "Height", "mm": 37.0, "image": "https://images.metmuseum.org/CRDImages/eg/web-large/LC-04_2_92_EGDP037186.jpg", "source": "https://www.metmuseum.org/art/collection/search/560634", "theme": "Animals"},
-  {"id": 544227, "title": "William the Hippo", "clue": "Faience", "fact": "Egypt · ca. 1961–1878 BCE", "axis": "Length", "mm": 200.0, "image": "https://images.metmuseum.org/CRDImages/eg/web-large/DP248993.jpg", "source": "https://www.metmuseum.org/art/collection/search/544227", "theme": "Animals"},
-  {"id": 570708, "title": "Horus falcon figure", "clue": "Cupreous metal", "fact": "Egypt · 664–30 BCE", "axis": "Height", "mm": 82.0, "image": "https://images.metmuseum.org/CRDImages/eg/web-large/O.C.380_EGDP016765.jpg", "source": "https://www.metmuseum.org/art/collection/search/570708", "theme": "Animals"},
-  {"id": 59214, "title": "Netsuke of Rabbit", "clue": "Wood", "fact": "Japan · 19th century", "axis": "Height", "mm": 44.0, "image": "https://images.metmuseum.org/CRDImages/as/web-large/91_1_941_O1_sf.jpg", "source": "https://www.metmuseum.org/art/collection/search/59214", "theme": "Animals"},
-  {"id": 570747, "title": "Falcon", "clue": "Cupreous metal", "fact": "Egypt · 664–30 BCE", "axis": "Length", "mm": 120.0, "image": "https://images.metmuseum.org/CRDImages/eg/web-large/30.8.233_EGDP022393.jpg", "source": "https://www.metmuseum.org/art/collection/search/570747", "theme": "Animals"},
-  {"id": 312487, "title": "Owl Vessel", "clue": "Ceramic", "fact": "Diquís (?) · 6th–14th century", "axis": "Width", "mm": 289.0, "image": "https://images.metmuseum.org/CRDImages/ao/web-large/1979.206.454_c.jpg", "source": "https://www.metmuseum.org/art/collection/search/312487", "theme": "Animals"}
+  {"id": 560634, "title": "Cat Amulet", "clue": "Faience", "fact": "Egypt · 664–30 BCE", "axis": "Height", "mm": 37.0, "image": "https://images.metmuseum.org/CRDImages/eg/web-large/LC-04_2_92_EGDP037181.jpg", "source": "https://www.metmuseum.org/art/collection/search/560634", "theme": "Animals", "dimensions": {"Height": 37.0, "Width": 11.0, "Depth": 21.0}},
+  {"id": 544227, "title": "William the Hippo", "clue": "Faience", "fact": "Egypt · ca. 1961–1878 BCE", "axis": "Length", "mm": 200.0, "image": "https://images.metmuseum.org/CRDImages/eg/web-large/DP248992.jpg", "source": "https://www.metmuseum.org/art/collection/search/544227", "theme": "Animals", "dimensions": {"Length": 200.0, "Width": 75.0, "Height": 112.0}},
+  {"id": 570708, "title": "Horus falcon figure", "clue": "Cupreous metal", "fact": "Egypt · 664–30 BCE", "axis": "Height", "mm": 82.0, "image": "https://images.metmuseum.org/CRDImages/eg/web-large/O.C.380_EGDP016765.jpg", "source": "https://www.metmuseum.org/art/collection/search/570708", "theme": "Animals", "dimensions": {"Height": 82.0, "Width": 25.0, "Length": 63.0}},
+  {"id": 59214, "title": "Netsuke of Rabbit", "clue": "Wood", "fact": "Japan · 19th century", "axis": "Height", "mm": 44.0, "image": "https://images.metmuseum.org/CRDImages/as/web-large/91_1_941_O1_sf.jpg", "source": "https://www.metmuseum.org/art/collection/search/59214", "theme": "Animals", "dimensions": {"Height": 44.0, "Width": 35.0, "Depth": 25.0}},
+  {"id": 570747, "title": "Falcon", "clue": "Cupreous metal", "fact": "Egypt · 664–30 BCE", "axis": "Length", "mm": 120.0, "image": "https://images.metmuseum.org/CRDImages/eg/web-large/30.8.233_EGDP022393.jpg", "source": "https://www.metmuseum.org/art/collection/search/570747", "theme": "Animals", "dimensions": {"Height": 89.0, "Width": 50.0, "Length": 120.0}},
+  {"id": 312487, "title": "Owl Vessel", "clue": "Ceramic", "fact": "Diquís (?) · 6th–14th century", "axis": "Width", "mm": 289.0, "image": "https://images.metmuseum.org/CRDImages/ao/web-large/1979.206.454_c.jpg", "source": "https://www.metmuseum.org/art/collection/search/312487", "theme": "Animals", "dimensions": {"Height": 225.0, "Width": 289.0, "Depth": 232.0}}
 ]
 
 TOPICS = {
@@ -142,13 +142,14 @@ def details(record, theme):
     fact = " · ".join(filter(bool, [place, date])).replace("B.C.", "BCE").replace("A.D.", "CE")
     if len(fact) > 72 or any(c in fact for c in "<>|;"):
         return None
-    measurement = measurement_from_caption(record["dimensions"])
-    if not measurement:
+    dimensions = dimensions_from_caption(record["dimensions"])
+    if not dimensions:
         return None
-    axis, mm = measurement
+    axis = max(dimensions, key=dimensions.get)
+    mm = dimensions[axis]
     return {"id": object_id, "title": title[0].upper() + title[1:],
             "clue": medium[0].upper() + medium[1:], "fact": fact, "axis": axis, "mm": mm,
-            "image": image, "source": source, "theme": theme}
+            "image": image, "source": source, "theme": theme, "dimensions": dimensions}
 
 
 def valid_image(url):
@@ -192,7 +193,7 @@ LABELED_IN = re.compile(rf"({LABEL})\s*({INCHES})")
 LABELED_CM = re.compile(rf"({LABEL})\s*({METRIC})")
 
 
-def measurement_from_caption(text):
+def dimensions_from_caption(text):
     text = re.sub(r"^(overall|confirmed):\s*", "", tidy(text).lower().replace("×", "x"))
     text = re.sub(r";\s*wt\..*$", "", text)
     measures = {}
@@ -233,7 +234,14 @@ def measurement_from_caption(text):
     axis = max(measures, key=measures.get)
     if not Decimal("0.5") <= measures[axis] <= 500:
         return None
-    return axis, float(measures[axis] * 10)
+    return {key: float(value * 10) for key, value in measures.items()}
+
+
+def measurement_from_caption(text):
+    measures = dimensions_from_caption(text)
+    if measures:
+        axis = max(measures, key=measures.get)
+        return axis, measures[axis]
 
 
 THEME = {word: theme for theme, words in TOPICS.items() for word in words}

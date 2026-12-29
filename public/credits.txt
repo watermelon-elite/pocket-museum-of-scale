@@ -1,6 +1,10 @@
 Pocket Museum of Scale
 Collection records and public-domain photographs courtesy of The Metropolitan Museum of Art, New York. Creative Commons Zero. https://www.metmuseum.org/hubs/open-access
 
+Foreground segmentation on the server uses U²-Net by Qin, Zhang, Huang, Dehghan, Zaiane and Jagersand under the Apache License 2.0.
+https://github.com/xuebinqin/U-2-Net
+https://github.com/watermelon-elite/pocket-museum-of-scale/tree/main/models
+
 Lucide
 ISC License
 

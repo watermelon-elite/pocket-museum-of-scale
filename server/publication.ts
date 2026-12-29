@@ -1,10 +1,14 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { link, mkdir, readdir, readFile, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { daily } from '../src/exhibitions.ts'
-import { compare } from '../src/rules.ts'
+import { candidates, featured } from '../src/exhibitions.ts'
+import { compare, MAX_RATIO } from '../src/rules.ts'
+import { rooms } from '../src/themes.ts'
 import type { Exhibition } from '../src/types.ts'
-import { selectLive, Throttled, type Selection } from './met.ts'
+import {
+  calibratedPairs, MetClient, requestLanes, selectLive, Throttled, validCutout,
+  type Calibrate, type Selection,
+} from './met.ts'
 
 const day = 86_400_000
 const opening = Date.parse('2026-12-29T00:00:00Z')
@@ -26,17 +30,23 @@ function publication({ game, seed }: Selection): Publication {
   const combinations = pairs.map(pair => pair.map(piece => piece.id).sort().join('/'))
   const answers = pairs.map(([left, right]) => compare(left.mm, right.mm))
   const leftWins = answers.filter(answer => answer.side === 'left').length
-  if (pairs.length !== 5 || new Set(ids).size !== 6 || new Set(ids.slice(0, 6)).size !== 6 ||
+  if (pairs.length !== 5 || answers.some(answer => answer.ratio > MAX_RATIO) ||
+      new Set(ids).size !== 6 || new Set(ids.slice(0, 6)).size !== 6 ||
       new Set(ids.slice(6)).size !== 4 || new Set(combinations).size !== 5 ||
       new Set(answers.map(answer => answer.gap)).size !== 3 || leftWins < 2 || leftWins > 3)
     throw new Error('Unbalanced exhibition')
-  // Property order in a JSON catalog is immaterial. Pair order, orientation
-  // and all fields shown to players must survive a restart unchanged.
+  if (pairs.flat().some(piece => !validCutout(piece.cutout)))
+    throw new Error('Missing object calibration')
+  // Include the visible photograph and calibration in the fingerprint.
+  // No image, measurements, object ID or URL is written to the marker.
   const ordered = pairs.map(pair => pair.map(piece => [
     piece.id, piece.image, piece.source, piece.title, piece.clue, piece.fact, piece.axis, piece.mm, piece.theme,
+    Object.entries(piece.dimensions ?? {}).sort(),
+    piece.cutout && [piece.cutout.width, piece.cutout.height, piece.cutout.span,
+      createHash('sha256').update(piece.cutout.src).digest('hex')],
   ]))
   const fingerprint = createHash('sha256').update(JSON.stringify(ordered)).digest('hex')
-  return { date, edition, theme, seed, version: 1, fingerprint }
+  return { date, edition, theme, seed, version: 2, fingerprint }
 }
 
 async function readPublication(file: string): Promise<Publication | undefined> {
@@ -75,13 +85,14 @@ export interface PublisherOptions {
   directory?: string
   now?: () => number
   live?: typeof selectLive | false
-  catalog?: typeof daily
+  catalog?: (date: string, edition: number) => Exhibition
+  calibrate?: Calibrate
 }
 
 export function createPublisher(options: PublisherOptions = {}) {
-  const directory = options.directory ?? process.env.MUSEUM_STATE_DIR ?? '.museum'
+  const directory = join(options.directory ?? process.env.MUSEUM_STATE_DIR ?? '.museum', 'balance-v2')
   const now = options.now ?? Date.now
-  const catalog = options.catalog ?? daily
+  const lanes = requestLanes()
   const live = options.live ?? (process.env.MUSEUM_LIVE === '0' ? false : selectLive)
   let active: { date: string; game: Promise<Exhibition>; controller: AbortController } | undefined
   let tomorrow: Tomorrow | undefined
@@ -89,6 +100,37 @@ export function createPublisher(options: PublisherOptions = {}) {
   let recoveryAttempts = 0
   let closed = false
   const failures = { preparation: 0, recovery: 0 }
+
+  async function fromCatalog(
+    date: string, edition: number, signal: AbortSignal, saved?: Publication, practiceSeed?: string,
+  ): Promise<Selection> {
+    const seed = practiceSeed ?? 'catalog-v2/' + date
+    if (edition === 1) {
+      if (options.catalog) return { game: options.catalog(date, edition), seed }
+      const { opening } = await import('./opening.ts')
+      return { game: await opening(featured(date), signal, new MetClient(signal, lanes)), seed }
+    }
+    const room = saved ? rooms.findIndex(([, theme]) => theme === saved.theme)
+      : practiceSeed ? Number(practiceSeed[0]) || 0 : edition % rooms.length
+    const firstRoom = rooms[room] ? room : 0
+    const client = new MetClient(signal, lanes)
+    const calibrate = options.calibrate ?? (piece => client.cutout(piece))
+    // A recovering publication uses only the saved room. A new selection
+    // may broaden to the mixed collection if this room has too few keepers.
+    const choices = firstRoom && !saved ? [firstRoom, 0] : [firstRoom]
+    for (const index of choices) {
+      const pool = candidates(index, seed).slice(0, index ? 24 : 30)
+      const pairs = await calibratedPairs(pool, seed, calibrate, signal)
+      if (pairs) return { game: { date, edition, theme: rooms[index][1], pairs }, seed }
+    }
+    throw new Error('Too few calibrated museum objects')
+  }
+
+  async function practice(date: string, seed: string, signal: AbortSignal) {
+    if (closed) throw new Error('Publisher closed')
+    const { game } = await fromCatalog(date, 0, signal, undefined, seed)
+    return game
+  }
 
   async function open(date: string, signal: AbortSignal, prepared?: Selection) {
     const edition = editionFor(date)
@@ -102,21 +144,20 @@ export function createPublisher(options: PublisherOptions = {}) {
       }
     }
 
-    const fallback = () => ({ game: catalog(date, edition), seed: 'catalog/' + date })
     let saved = await readPublication(file)
     if (!saved) {
-      const choice = prepared ?? fallback()
+      const choice = prepared ?? await fromCatalog(date, edition, signal)
       signal.throwIfAborted()
       if (await tryPublish(file, publication(choice))) return choice.game
       saved = await readPublication(file)
     }
 
     // A restart may not silently replace an already published quiz.
-    if (!saved || saved.date !== date || saved.edition !== edition || saved.version !== 1)
+    if (!saved || saved.date !== date || saved.edition !== edition || saved.version !== 2)
       throw new Error('Invalid publication')
     let selection: Selection
-    if (saved.seed === 'catalog/' + date) selection = fallback()
-    else if (live) selection = await live(date, edition, signal, false, [], saved)
+    if (saved.seed === 'catalog-v2/' + date) selection = await fromCatalog(date, edition, signal, saved)
+    else if (live) selection = await live(date, edition, signal, false, [], saved, lanes)
     else throw new Error('Live recovery unavailable')
     const result = publication(selection)
     if (result.fingerprint !== saved.fingerprint || result.seed !== saved.seed || result.theme !== saved.theme)
@@ -158,20 +199,28 @@ export function createPublisher(options: PublisherOptions = {}) {
     const current = await today().catch(() => undefined)
     const time = now()
     const tomorrowDate = utcDate(time + day)
-    if (closed || !live || time < opening || time % day < day - 30 * 60_000) return
+    if (closed || time < opening || time % day < day - 30 * 60_000) return
     const job = tomorrow ??= {
       date: tomorrowDate, attempts: 0, retryAt: 0, controller: new AbortController(),
     }
-    if (job.selection || job.attempts >= 2 || time < job.retryAt) return
+    if (job.selection || time < job.retryAt) return
     job.retryAt = Infinity
     job.attempts++
     const previous = current?.pairs.slice(0, 3).flat().map(piece => piece.id) ?? []
+    const edition = editionFor(job.date)
+    const signal = job.controller.signal
     try {
-      job.selection = await live(job.date, editionFor(job.date), job.controller.signal, job.attempts > 1, previous)
+      const selection = live && job.attempts <= 2
+        ? await live(job.date, edition, signal, job.attempts > 1, previous, undefined, lanes)
+        : await fromCatalog(job.date, edition, signal)
+      publication(selection)
+      job.selection = selection
     } catch (error) {
       failures.preparation++
-      // Try a broader mixed exhibition once. On throttling stop immediately.
-      if (!(error instanceof Throttled)) job.retryAt = now() + 5 * 60_000
+      // Try mixed live curation once, then the catalog. If the collection
+      // throttles us, stop querying it and prepare from metadata instead.
+      if (error instanceof Throttled) job.attempts = Math.max(job.attempts, 2)
+      if (job.attempts < (live ? 3 : 1)) job.retryAt = now() + 5 * 60_000
     }
   }
 
@@ -187,5 +236,5 @@ export function createPublisher(options: PublisherOptions = {}) {
     const remaining = Math.min(retryAt - time, day - time % day)
     return Math.max(1, Math.ceil(remaining / 1000))
   }
-  return { today, tick, close, failures, retryAfter }
+  return { today, practice, tick, close, failures, retryAfter }
 }

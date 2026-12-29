@@ -1,4 +1,4 @@
-import { compare } from './rules.ts'
+import { compare, MAX_RATIO } from './rules.ts'
 import type { Piece } from './types.ts'
 
 type Pair = [Piece, Piece]
@@ -68,9 +68,10 @@ function arrange(pool: Piece[], seed: string): Pair[] | null {
       const b = deck[j!]!
       if (a.mm === b.mm) return null
       const { gap, ratio } = compare(a.mm, b.mm)
-      // Prefer distinguishable objects and interesting gaps. Near ties and
-      // outsize ratios remain eligible if a small theme needs them.
-      const cost = Number(ratio < 1.08 || ratio > 10) + 2 * Number(a.title === b.title)
+      // Every correct answer, including the two endpoints, must be reachable.
+      // Apply the limit to each pairing, not the whole pool of six.
+      if (ratio > MAX_RATIO) return null
+      const cost = Number(ratio < 1.08) + 2 * Number(a.title === b.title)
       return { a, b, gap, cost }
     })
     if (new Set(pairs.flatMap(p => p ? [p.gap] : [])).size < 3) continue

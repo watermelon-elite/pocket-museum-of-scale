@@ -3,11 +3,12 @@ import type { Stamp } from './passport.ts'
 
 export function shareText(stamp: Stamp, url = window.location.origin + window.location.pathname): string {
   const square = (correct: boolean) => correct ? '🟩' : '⬜'
-  const grid = stamp.marks.map(({ object, gap }) => square(object) + square(gap))
+  const grid = stamp.legacy
+    ? ['Object + gap', ...stamp.marks.map(({ object, gap }) => square(object) + square(gap))]
+    : stamp.marks.map(({ points }, index) => 'Round ' + (index + 1) + ' · ' + points + '/100')
   return [
     'Pocket Museum #' + String(stamp.edition).padStart(3, '0') + ' · ' + stamp.theme,
-    totals(stamp.marks).score + ' of 10 · ' + stamp.streak + '-day streak',
-    'Object + gap',
+    totals(stamp.marks).score + ' of ' + (stamp.legacy ? 10 : 500) + ' · ' + stamp.streak + '-day streak',
     ...grid,
     url,
   ].join('\n')

@@ -1,184 +1,274 @@
-import { esc, museum, photo } from './artwork.ts'
-import { compare, totals, type Gap, type Mark, type Pick } from './rules.ts'
+import { esc } from './artwork.ts'
+import { actualPosition, fitBalance, locationPercent, ratioText } from './balance.ts'
+import { relativeError, totals, type Mark, type Pick } from './rules.ts'
 import type { Piece, Round } from './types.ts'
-import { icon, sun, bounds, names, dayNumber } from './ui.ts'
+import { icon, sun, dayNumber } from './ui.ts'
 
 function progress(round: Round, marks: Mark[]) {
-  const dots = Array.from({ length: 5 }, (_, i) => {
-    const mark = marks[i]
-    const state = mark ? 'done pts' + (Number(mark.object) + Number(mark.gap)) : i === round.index ? 'active' : ''
-    return `<span class="${state}"></span>`
-  }).join('')
+  const dots = Array.from({ length: 5 }, (_, i) =>
+    `<span class="${marks[i] ? 'done' : i === round.index ? 'active' : ''}"></span>`).join('')
   return `<div class="meta">
     <div class="edition">${sun}<span>${round.edition ? 'Daily <span class="wide">exhibition </span>#' + dayNumber(round.edition) : 'Practice'}</span>
-    <b>·</b><span>${esc(round.theme)}</span></div>
-    <div class="progress">${marks.length ? `<span class="tally">${totals(marks).score}/10 <span class="wide">pts</span></span>` : ''}
+    <b>·</b>${round.edition ? '<span>' + esc(round.theme) + '</span>' :
+        '<button class="room-picker" data-do="practice" aria-haspopup="dialog">' + esc(round.theme) +
+        icon('ChevronDown',15) + '<span class="sr">Change practice room</span></button>'}</div>
+    <div class="progress">${marks.length ? `<span class="tally">${totals(marks).score}/500</span>` : ''}
     <span>Round ${round.index + 1} <span class="wide">of </span><span class="narrow">/ </span>5</span>
     <span class="dots" aria-hidden="true">${dots}</span></div></div>`
 }
 
 function displayCase(piece: Piece, index: number) {
   const name = esc(piece.title)
-  const letter = index ? 'B' : 'A'
   const origin = piece.fact.split(' · ')
   const clue = origin.length === 2 && origin[0].length < 26 && piece.clue !== origin[0]
     ? origin[0] + ' · ' + piece.clue : piece.clue
   return `<div class="case side-${index}">
-    <label>
-      <input class="sr" type="radio" name="object" value="${index ? 'right' : 'left'}" aria-label="${letter}, ${name}, ${esc(clue)}" />
-      <span class="display">
-        <span class="letter">${letter}</span>
-        <span class="ticks" aria-hidden="true"></span>${photo(piece)}
-      </span>
-      <span class="caption">
-        <strong>${name}</strong>
-        <span class="clue">${esc(clue)}</span>
-      </span>
-      <span class="chosen">${icon('Check')}</span>
-    </label>
-    <button type="button" data-do="inspect" data-id="${index}" aria-label="Inspect ${name}" title="Inspect ${name}">${icon('ZoomIn', 19)}</button>
+    <div class="display">
+      <span class="letter">${index ? 'B' : 'A'}</span>
+      <span class="ticks" aria-hidden="true"></span>
+      <div class="shelf"><div class="specimen"><img draggable="false" alt="${name}" src="${piece.cutout!.src}"></div></div>
+    </div>
+    <div class="caption"><strong>${name}</strong><div class="clue">${esc(clue)}</div></div>
+    <button data-do="inspect" data-id="${index}" aria-label="Inspect ${name}" title="Inspect ${name}">${icon('ZoomIn',19)}</button>
   </div>`
 }
 
-// Two miniature fluted columns sit on a shared baseline.
-function columns(i: number) {
-  const column = (x: number, h: number, fill: string) => `<g transform="translate(${x} ${38 - h})" fill="${fill}">
-    <path d="M0 0h14l-1 2H1zM1.5 3h11v1h-11zM2.7 5h8.6l.8 ${h-8}H2zM1 ${h-2}h12v2H1z"/>
-    <path d="M5 5v${h-8}m4 0V5" stroke="var(--card)" stroke-width="1.2"/></g>`
-  return `<svg class="columns" aria-hidden="true" width="42" height="40" viewBox="0 0 38 40">${column(2,[27,18,11][i],'var(--ink)')}${column(22,35,'var(--accent)')}</svg>`
+function ratioLabel(position: number) {
+  return position === 0 ? 'Equal size' : (position < 0 ? 'A' : 'B') + ' is ' + ratioText(position) + ' as big'
+}
+
+function handle() {
+  return `<svg width="25" height="20" viewBox="0 0 25 20" aria-hidden="true">
+    <path d="m7 5-5 5 5 5M18 5l5 5-5 5M12.5 4v12" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  </svg>`
 }
 
 export function question(round: Round, marks: Mark[]) {
-  return `${progress(round, marks)}
+  const [a,b] = round.pair.map(piece => esc(piece.axis.toLowerCase()))
+  const axes = a === b ? 'their ' + a + 's' : 'A’s ' + a + ' with B’s ' + b
+  return `${progress(round,marks)}
   <div class="intro">
-    <h1 tabindex="-1">Which object is <em>bigger?</em></h1>
-    <p>Photos aren’t to scale. Compare each object’s longest dimension.</p>
+    <h1 tabindex="-1">Which is <em>bigger?</em></h1>
+    <p id="instruction">Compare ${axes}. <span>Slide to adjust their sizes.</span></p>
   </div>
-  <form>
-    <fieldset>
-      <legend class="sr">Which object is bigger?</legend>
-      <div class="cases">${round.pair.map(displayCase).join('')}<span class="versus" aria-hidden="true">vs</span></div>
-    </fieldset>
-    <fieldset>
-      <legend class="sr">How much bigger?</legend>
-      <h2 class="gap-title" aria-hidden="true">How much bigger?</h2>
-      <div class="gaps">
-        ${(Object.keys(names) as Gap[]).map((key,i) => `<label class="gap">
-          <input class="sr" type="radio" name="gap" value="${key}" />
-          ${columns(i)}
-          <span><strong>${names[key]}</strong><small>${bounds[key]}</small></span>
-          <span class="chosen">${icon('Check',14)}</span>
-        </label>`).join('')}
-      </div>
-    </fieldset>
-    <div class="cta">
-      <button type="submit" class="primary">Reveal answer ${icon('ArrowRight', 20)}</button>
-      <p class="validation" role="alert"></p>
+  <div class="cases">${round.pair.map(displayCase).join('')}<span class="versus" aria-hidden="true">vs</span></div>
+  <div class="balance">
+    <div class="legend">
+      <span>${icon('ArrowLeft',16)} A bigger</span>
+      <output for="guess" class="live-value" aria-live="off">Equal size</output>
+      <span>B bigger ${icon('ArrowRight',16)}</span>
     </div>
-  </form>`
+    <div class="scale">
+      <div class="rail" aria-hidden="true">
+        <div class="accent-line"></div>
+        ${[-3,-2,-1,0,1,2,3].map(n => `<span class="notch" style="left:${locationPercent(n)}%"><span>${ratioText(n)}</span></span>`).join('')}
+        <div class="knob">${handle()}</div>
+        <div class="pin"></div>
+      </div>
+      <input id="guess" type="range" min="-3" max="3" step="0.01" value="0" aria-label="Balance the objects" aria-valuetext="Equal size" aria-describedby="instruction" />
+    </div>
+  </div>
+  <div class="reveal-zone">
+    <div class="slide">
+      <span class="slide-text" aria-hidden="true">Slide to reveal</span>
+      <div class="slide-path" aria-hidden="true">
+        <span class="slide-knob">${icon('ChevronRight',23)}${handle()}</span>
+      </div>
+      <input id="reality" aria-label="Slide to reveal" aria-valuetext="Your guess" type="range" min="0" max="100" step="1" value="0">
+    </div>
+    <div class="scrub-labels" hidden><span>Your guess</span><span>Actual size</span></div>
+    <p role="alert" class="validation"></p>
+  </div>
+  <div class="after" hidden></div>`
 }
 
 let imperial = false
-
-function length(value: number, divisor: number) {
-  return String(Number((value / divisor).toPrecision(10)))
+function measure(piece:Piece) {
+  const mm = piece.mm
+  const metric = Number((mm / 10).toPrecision(5)) + ' cm'
+  return piece.axis + ' · ' + (imperial ? '≈ ' + Number((mm / 25.4).toFixed(2)) + ' in' : metric)
 }
 
-function difference(pair: [Piece, Piece]) {
-  const mm = Math.abs(pair[0].mm - pair[1].mm)
-  if (imperial) return mm < .254 ? 'Under 0.01 in' : '≈ ' + Number((mm/25.4).toFixed(2)) + ' in'
-  return mm < 100 ? length(mm, 1) + ' mm' : length(mm, 10) + ' cm'
+export function units(stage:HTMLElement, round:Round, toggle = true) {
+  if (toggle) imperial = !imperial
+  stage.querySelectorAll<HTMLElement>('.caption .clue').forEach((el,i) => {
+    el.textContent = measure(round.pair[i])
+  })
+  stage.querySelector('[data-do="units"]')!.innerHTML = icon('Ruler', 16) + (imperial ? 'Show metric' : 'Show inches')
 }
 
-function title(piece: Piece, pair: [Piece, Piece]) {
-  const prefix = pair[0].title === pair[1].title ? (piece === pair[0] ? 'A · ' : 'B · ') : ''
-  return prefix + piece.title
+function info(position:number) {
+  if (position === 0) return 'Equal size'
+  return position > 0 ? 'B = ' + ratioText(position) + ' A' : 'A = ' + ratioText(position) + ' B'
 }
 
-export function switchUnits(stage: HTMLElement, pair: [Piece, Piece], button: HTMLButtonElement) {
-  imperial = !imperial
-  stage.querySelector('.ruler')!.outerHTML = ruler(pair, pair[0].mm > pair[1].mm ? pair[0] : pair[1])
-  stage.querySelector('.difference')!.textContent = difference(pair)
-  button.innerHTML = unitsLabel()
+function outcome(stage: HTMLElement, round:Round, pick: Pick, marks: Mark[], truth:number) {
+  const points = marks[round.index].points
+  const error = relativeError(round.pair[0].mm,round.pair[1].mm,pick)
+  stage.querySelector('.meta')!.outerHTML = progress(round,marks)
+  const h1 = stage.querySelector('h1')!
+  const headline = points === 100 ? 'Full marks!' : points >= 75 ? 'Great estimate!'
+    : points >= 50 ? 'Close call!' : ''
+  const award = '<em>+' + points + '</em>'
+  h1.innerHTML = headline ? headline + ' ' + award : award + (points === 1 ? ' point' : ' points')
+  const accuracy = error < .00005 ? 'Exact match!' : 'Off by ' + Number((error*100).toFixed(1)) + '%.'
+  stage.querySelector('#instruction')!.textContent = accuracy + ' Slide to compare the two views.'
+  h1.setAttribute('aria-describedby', 'instruction measurements')
+
+  // After release the locked estimate and true ratio become the two
+  // endpoints. Keep the scrubber mounted for uninterrupted pointer input.
+  stage.querySelector<HTMLElement>('.balance')!.hidden = true
+  stage.querySelector('.scrub-labels')!.innerHTML = `<span>Your guess<b>${info(pick.position)}</b></span>
+    <span>Actual size<b>${info(truth)}</b></span>`
+  stage.querySelectorAll('.caption').forEach((caption,i) => {
+    const piece = round.pair[i]
+    const link = document.createElement('a')
+    link.href = piece.source
+    link.target = '_blank'
+    link.rel = 'noopener noreferrer'
+    link.innerHTML = `${esc(piece.fact)}<span class="sr">View ${esc(piece.title)} at The Met</span>${icon('ArrowUpRight',14)}`
+    caption.append(link)
+  })
+  const after = stage.querySelector<HTMLElement>('.after')!
+  after.innerHTML = `<span class="sr" id="measurements">${round.pair.map(p=>esc(p.title)+' '+esc(p.axis)+' '+p.mm+' millimeters.').join(' ')}
+    Your estimate was ${ratioLabel(pick.position)}. ${ratioLabel(truth)} at true scale.</span>
+    <button data-do="units"></button>
+    <button data-do="next" class="primary">${round.index===4 ? 'See results':'Next round'} ${icon('ArrowRight')}</button>`
+  after.hidden = false
+  units(stage,round,false)
+  const slide = stage.querySelector<HTMLInputElement>('#reality')!
+  slide.setAttribute('aria-label','Scrub between your guess and reality')
+  slide.setAttribute('aria-describedby','measurements')
+  stage.classList.add('solved')
 }
 
-function unitsLabel() {
-  return icon('Ruler', 16) + (imperial ? 'Metric' : 'Inches')
-}
+// Resize by the span along the catalog axis, preserving the photographed
+// aspect ratio. Pixel dimensions are recomputed on resize, not on input.
+export function mountStage(stage:HTMLElement, round:Round, signal:AbortSignal,
+  commit:(pick: Pick) => Promise<Mark[] | undefined>) {
+  const balance = stage.querySelector<HTMLInputElement>('#guess')!
+  const reveal = stage.querySelector<HTMLInputElement>('#reality')!
+  const label = stage.querySelector<HTMLElement>('.live-value')!
+  const shelf = stage.querySelector<HTMLElement>('.shelf')!
+  const images = [...stage.querySelectorAll<HTMLElement>('.specimen')]
+  const [a,b] = round.pair
+  const truth = actualPosition(a.mm,b.mm)
+  let fit:ReturnType<typeof fitBalance>
+  let pick:Pick | undefined
+  let frame=0
+  let releasePending=false
+  let saved:Mark[]|undefined
+  let final=false
+  let position=0
 
-function ruler(pair: [Piece, Piece], winner: Piece) {
-  const unit = imperial ? 'in' : winner.mm >= 3000 ? 'm' : winner.mm >= 100 ? 'cm' : 'mm'
-  const scale = imperial ? 25.4 : unit === 'm' ? 1000 : unit === 'cm' ? 10 : 1
-  const ideal = winner.mm / scale / 4
-  const magnitude = Math.pow(10, Math.floor(Math.log10(ideal)))
-  const step = [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].find(n => n * magnitude >= ideal)! * magnitude
-  const span = step * 4 * scale
-  const label = (n: number) => length(n, 1)
-  const measure = (mm: number) => imperial ? '≈ ' + Number((mm / scale).toFixed(2)) : label(mm/scale)
-  return `<div class="ruler">
-    <div class="graduations" aria-hidden="true">${[0,1,2,3,4].map(i => `<span style="left:${i * 25}%">${label(step * i)}${i === 4 ? ' ' + unit : ''}</span>`).join('')}</div>
-    ${pair.map((piece, index) => `<div class="measurement ${winner === piece ? 'winner' : ''}">
-      <button data-do="inspect" data-id="${index}" aria-label="Inspect ${esc(piece.title)}">${photo(piece)}</button>
-      <div class="reading">
-        <div class="dimension"><strong>${esc(title(piece,pair))}</strong><span>${esc(piece.axis)} · <b>${measure(piece.mm)} ${unit}</b></span></div>
-        <div class="track"><div class="bar" style="width:${piece.mm * 100 / span}%"></div></div>
-        <div class="fact"><span>${esc(piece.fact)}</span>
-          <a target="_blank" rel="noopener noreferrer" href="${esc(piece.source)}">${museum(piece) === 'The Met' ? 'The Met' : 'Cleveland'} ${icon('ArrowUpRight', 14)}</a>
-        </div>
-      </div>
-    </div>`).join('')}
-  </div>`
-}
-
-export function answer(round: Round, marks: Mark[], pick: Pick) {
-  const [left, right] = round.pair
-  const correct = compare(left.mm, right.mm)
-  const winner = correct.side === 'left' ? left : right
-  const mark = marks[round.index]
-  const points = Number(mark.object) + Number(mark.gap)
-  const verdict = (what: string, prediction: string, ok: boolean) =>
-    `<div class="verdict ${ok ? 'yes' : 'no'}">${icon(ok ? 'Check' : 'X')}
-      <div><small>${what}</small><strong>${esc(prediction)}</strong></div>
-      <b>+${ok ? 1 : 0}</b>
-    </div>`
-  return `${progress(round, marks)}
-    <div class="intro reveal-title">
-      <h1 tabindex="-1" aria-describedby="comparison breakdown">${esc(title(winner,round.pair))} <em>wins!</em></h1>
-      <p id="comparison"><b>${correct.ratio.toFixed(2)}×</b> as big · ${names[correct.gap]}
-      <span class="sr">${esc(title(left,round.pair))}, ${esc(left.axis)} ${left.mm} millimeters. ${esc(title(right,round.pair))}, ${esc(right.axis)} ${right.mm} millimeters.</span></p>
-    </div>
-    <div class="reveal">
-      ${ruler(round.pair, winner)}
-      <div class="ruler-controls">
-        <span aria-live="polite">Difference <b class="difference">${difference(round.pair)}</b></span>
-        <button data-do="units">${unitsLabel()}</button>
-        <button data-do="replay">${icon('RotateCcw', 16)} Replay</button></div>
-      <div class="score-line"><h2>${['No points this round', 'One point!', 'Both correct!'][points]}</h2></div>
-      <div class="breakdown" id="breakdown">
-        ${verdict('Your object', title(pick.side === 'left' ? left : right, round.pair), mark.object)}
-        ${verdict('Your gap', names[pick.gap], mark.gap)}
-      </div>
-    </div>
-    <div class="cta"><button class="primary" data-do="next">${round.index === 4 ? 'See results' : 'Next round'} ${icon('ArrowRight', 20)}</button></div>`
-}
-
-export function animateRuler(stage: HTMLElement, replay: boolean) {
-  const button = stage.querySelector<HTMLButtonElement>('[data-do="replay"]')!
-  const bars = [...stage.querySelectorAll<HTMLElement>('.bar')]
-  const lines = [...stage.querySelectorAll<HTMLElement>('.dimension span')]
-  const animations: Animation[] = []
-  const done = () => { button.innerHTML = icon('RotateCcw', 16) + ' Replay' }
-  if (matchMedia('(prefers-reduced-motion: reduce)').matches || !button.animate) {
-    button.remove()
-    return
+  function scale(p:number) {
+    position=p
+    const spans = fit(p)
+    for (const [i,element] of images.entries()) {
+      const shot = round.pair[i].cutout!
+      element.style.transform = `translateX(-50%) scale(${spans[i]/shot.span})`
+    }
+    stage.style.setProperty('--pos', locationPercent(p)+'%')
   }
-  if (replay) button.focus({ preventScroll: true })
-  try {
-    for (const bar of bars) animations.push(bar.animate([{ transform:'scaleX(0)' }, { transform:'scaleX(1)' }],
-      { duration:650, easing:'cubic-bezier(.17,.67,.32,1)', fill:'backwards' }))
-    for (const line of lines) animations.push(line.animate([{ opacity:0 }, { opacity:1 }],
-      { duration:150, delay:650, fill:'backwards' }))
-    button.innerHTML = 'Skip'
-    void Promise.allSettled(animations.map(a => a.finished)).then(done)
-  } catch { animations.forEach(a => a.cancel()); done() }
+  function resize() {
+    const {width,height} = shelf.getBoundingClientRect()
+    fit=fitBalance(a.cutout!,b.cutout!,width,height)
+    for(const [i,element] of images.entries()) {
+      const shot = round.pair[i].cutout!
+      element.style.width=shot.width+'px'
+      element.style.height=shot.height+'px'
+    }
+    scale(position)
+  }
+  const observer = new ResizeObserver(resize)
+  resize()
+  observer.observe(shelf)
+  signal.addEventListener('abort', () => {
+    observer.disconnect()
+    cancelAnimationFrame(frame)
+  },{once:true})
+  balance.oninput = () => {
+    if (pick) return
+    const value = balance.valueAsNumber
+    scale(value)
+    label.textContent = ratioLabel(value)
+    balance.setAttribute('aria-valuetext',ratioLabel(value))
+  }
+  balance.onkeydown = e => {
+    if (e.key === 'Enter') { e.preventDefault(); reveal.focus() }
+    if (e.key === 'PageUp' || e.key === 'PageDown') {
+      e.preventDefault()
+      balance.valueAsNumber += e.key === 'PageUp' ? 1 : -1
+      balance.dispatchEvent(new Event('input'))
+    }
+  }
+
+  function scrub(fraction:number) {
+    if (!pick) return
+    stage.style.setProperty('--scrub',fraction*100+'%')
+    const value = pick.position + (truth-pick.position)*fraction
+    scale(value)
+    if (!final) label.textContent = ratioLabel(value)
+    reveal.setAttribute('aria-valuetext',`${Math.round(fraction*100)}% toward reality, ${ratioLabel(value)}`)
+  }
+  function settle() {
+    if (!saved || final || signal.aborted) return
+    final=true
+    outcome(stage, round, pick!, saved, truth)
+    const start = performance.now()
+    const from = reveal.valueAsNumber / 100
+    const duration = from === 1 || matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 500
+    const animate = (now:number) => {
+      const progress = duration ? Math.min(1, (now-start)/duration) : 1
+      const value = 1-(1-from)*(1-progress)**3
+      reveal.valueAsNumber = value * 100
+      scrub(value)
+      if (progress < 1) frame=requestAnimationFrame(animate)
+    }
+    animate(start)
+    if (document.activeElement === reveal) stage.querySelector('h1')?.focus({preventScroll:true})
+  }
+  function start() {
+    if (pick || signal.aborted) return
+    pick = {position:balance.valueAsNumber}
+    balance.disabled=true
+    stage.style.setProperty('--guess',locationPercent(pick.position)+'%')
+    stage.style.setProperty('--truth',locationPercent(truth)+'%')
+    stage.classList.add('committed')
+    stage.querySelector<HTMLElement>('.scrub-labels')!.hidden = false
+    void commit(pick).then(result=>{
+      if(signal.aborted) return
+      if (!result) {
+        // Once the answer is visible, never let a retry change the estimate.
+        stage.querySelector('.validation')!.textContent = 'Could not save this round. Refresh to resume.'
+        return
+      }
+      saved=result
+      if(releasePending) settle()
+    })
+  }
+  // Hand control straight back if the visitor starts scrubbing mid-animation.
+  reveal.onpointerdown = () => { if (final) cancelAnimationFrame(frame) }
+  reveal.oninput=()=>{
+    cancelAnimationFrame(frame)
+    if (reveal.valueAsNumber > 0) start()
+    scrub(reveal.valueAsNumber/100)
+  }
+  function release() {
+    if (!pick || final) return
+    releasePending=true
+    settle()
+  }
+  reveal.onchange=release
+  reveal.onpointerup=release
+  reveal.onpointercancel=release
+  reveal.onkeydown=e=>{
+    if (e.key !== 'Enter' && e.key !== ' ') return
+    e.preventDefault()
+    if (final) {
+      cancelAnimationFrame(frame)
+      reveal.value = reveal.valueAsNumber < 50 ? '100' : '0'
+      scrub(reveal.valueAsNumber/100)
+    } else {start();release()}
+  }
 }

@@ -1,3 +1,11 @@
+// Image bounds and pixel span along the catalog axis, in a common pixel space.
+export interface Cutout {
+  src: string
+  width: number
+  height: number
+  span: number
+}
+
 export interface Piece {
   id: number
   title: string
@@ -8,6 +16,8 @@ export interface Piece {
   image: string
   source: string
   theme: string
+  dimensions?: Record<string, number>
+  cutout?: Cutout
 }
 
 export interface Exhibition {

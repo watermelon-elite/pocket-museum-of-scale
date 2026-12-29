@@ -1,7 +1,9 @@
 import { setTimeout as delay } from 'node:timers/promises'
+import { resolve } from 'node:path'
+import { Worker } from 'node:worker_threads'
 import sharp from 'sharp'
 import { curate, shuffle } from '../src/curate.ts'
-import type { Exhibition, Piece } from '../src/types.ts'
+import type { Cutout, Exhibition, Piece } from '../src/types.ts'
 
 // The Met v1.1 search returns IDs. Only v1 object records carry the
 // public-domain flag and structured overall measurements in centimetres.
@@ -53,13 +55,15 @@ function longestSpan(elements: unknown, printed: string) {
   if (!agreeWithInches(printed, values)) return
   let largest = 0
   let axis = ''
+  const dimensions: Record<string, number> = {}
   for (const [name, value] of Object.entries(axes)) {
     if (name === 'Weight') continue
     if (!['Height', 'Length', 'Width', 'Depth', 'Diameter', 'Thickness'].includes(name) ||
-        typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return
+        typeof value !== 'number' || !Number.isFinite(value) || value < 0.001) return
     const index = values.findIndex(printedValue => Math.abs(printedValue - value) < 0.051)
     if (index < 0) return
     values.splice(index, 1)
+    dimensions[name] = Number(`${value}e1`)
     if (value > largest) {
       largest = value
       axis = name
@@ -67,7 +71,7 @@ function longestSpan(elements: unknown, printed: string) {
   }
   if (!axis || values.length || largest < 0.01 || largest > 10000) return
   // Decimal shift before parsing avoids e.g. 5.1 × 10 floating point noise.
-  return { axis, mm: Number(`${largest}e1`) }
+  return { axis, mm: dimensions[axis], dimensions }
 }
 
 const invalidTitle = /\b(?:small|ring stone|intaglio|large|miniature|tiny|giant|life.size|pair|set|fragment|part of|two|group|untitled|unknown)\b|\d\s*(?:cm|mm|in\b|ft\b|["″])/i
@@ -115,28 +119,95 @@ async function readBytes(response: Response, limit: number) {
 
 export class Throttled extends Error {}
 
+// ONNX's native CPU work can block the event loop for seconds. Dispatch
+// exactly one image at a time on a reusable thread while Node fetches the
+// rest of the batch and answers requests for already prepared rounds.
+let worker: Worker | undefined
+let queue = Promise.resolve()
+let idle: NodeJS.Timeout | undefined
+function extract(piece: Piece, bytes: Buffer, signal: AbortSignal) {
+  const result = queue.then(() => new Promise<Cutout | undefined>((accept, reject) => {
+    signal.throwIfAborted()
+    clearTimeout(idle)
+    if (!worker) {
+      // Native ORT reads the process environment before the first session.
+      // Set this on the main thread, before the worker imports the runtime.
+      process.env.ORT_DISABLE_TELEMETRY = '1'
+      worker = new Worker(resolve('server/vision-worker.ts'), { execArgv: [] })
+    }
+    const thread = worker
+    function clear() {
+      thread.off('message', complete)
+      thread.off('exit', failed)
+      thread.off('error', failed)
+      thread.unref()
+    }
+    function complete(cutout?: Cutout) {
+      clear()
+      idle = setTimeout(() => {
+        worker = undefined
+        void thread.terminate()
+      }, 120_000)
+      idle.unref()
+      if (signal.aborted) reject(signal.reason)
+      else accept(cutout)
+    }
+    function failed() {
+      clear()
+      worker = undefined
+      reject(new Error('Foreground worker unavailable'))
+    }
+    thread.ref()
+    thread.once('message', complete)
+    thread.once('exit', failed)
+    thread.once('error', failed)
+    thread.postMessage({ piece, bytes })
+  }))
+  queue = result.then(() => {}, () => {})
+  return result
+}
+
+// All jobs in one publisher share both lanes, including requests made by
+// different practice visitors. A redirect consumes its own slot.
+export function requestLanes() {
+  return {
+    api: { interval: 1000, next: 0, paused: 0 },
+    images: { interval: 250, next: 0, paused: 0 },
+  }
+}
+
 export class MetClient {
   private remaining = 90
-  private nextRequest = 0
   private signal: AbortSignal
   private stop = new AbortController()
-  constructor(signal: AbortSignal) {
+  private lanes: ReturnType<typeof requestLanes>
+  private firstPhoto?: Promise<void>
+  constructor(signal: AbortSignal, lanes = requestLanes()) {
     this.signal = AbortSignal.any([signal, this.stop.signal, AbortSignal.timeout(150_000)])
+    this.lanes = lanes
   }
 
   private async request(url: string): Promise<Response> {
     this.signal.throwIfAborted()
     if (--this.remaining < 0) this.stop.abort(new Error('Request budget reached'))
-    // Reserve slots before awaiting. Even parallel batches and retries
-    // share one conservative one-request-per-second allowance.
+    // Reserve slots before awaiting so parallel batches cannot race.
+    const lane = url.startsWith(base) ? this.lanes.api : this.lanes.images
     const now = Date.now()
-    const wait = Math.max(0, this.nextRequest - now)
-    this.nextRequest = now + wait + 1000
+    const wait = Math.max(0, lane.next - now)
+    lane.next = now + wait + lane.interval
     if (wait) await delay(wait, undefined, { signal: this.signal })
-    return fetch(url, {
+    if (lane.paused > Date.now()) this.stop.abort(new Throttled())
+    this.signal.throwIfAborted()
+    const response = await fetch(url, {
       redirect: 'manual',
       signal: AbortSignal.any([this.signal, AbortSignal.timeout(9000)]),
     })
+    if (response.status === 429 || response.status === 403) {
+      lane.paused = Date.now() + Math.max(60, Number(response.headers.get('retry-after')) || 0) * 1000
+      this.stop.abort(new Throttled())
+      this.signal.throwIfAborted()
+    }
+    return response
   }
 
   private async get(url: string, limit: number) {
@@ -154,7 +225,6 @@ export class MetClient {
         }
         if (response.ok) return await readBytes(response, limit)
         await response.body?.cancel()
-        if (response.status === 429 || response.status === 403) this.stop.abort(new Throttled())
         if (response.status < 500) break
       } catch (error) {
         this.signal.throwIfAborted()
@@ -194,17 +264,66 @@ export class MetClient {
     return metPiece(data, id, theme)
   }
 
-  async validImage(image: string) {
-    const bytes = await this.get(image, 4_000_000)
-    if (!bytes || bytes[0] !== 0xff || bytes[1] !== 0xd8) return false
+  async photo(image: string) {
+    if (!/^https:\/\/images\.metmuseum\.org\/CRDImages\/[\w-]+\/web-large\/[^/\\?#]+\.jpe?g$/i.test(image)) return
+    // Let the first redirect finish before reserving more slots. Inference
+    // can then start while the rest of the batch is still downloading.
+    if (this.firstPhoto) await this.firstPhoto
+    const download = this.get(image, 4_000_000)
+    this.firstPhoto ??= download.then(() => {}, () => {})
+    const bytes = await download
+    if (!bytes || bytes[0] !== 0xff || bytes[1] !== 0xd8) return
     try {
       const photo = sharp(bytes, { limitInputPixels: 5_000_000, failOn: 'warning' })
       const { width, height } = await photo.metadata()
-      if (Math.min(width, height) < 180) return false
-      await photo.resize(32).raw().toBuffer()
-      return true
+      if (Math.min(width, height) < 180) return
+      return bytes
     } catch {
-      return false
+      return
+    }
+  }
+
+  async cutout(piece: Piece) {
+    const bytes = await this.photo(piece.image)
+    if (!bytes) return
+    this.signal.throwIfAborted()
+    return extract(piece, bytes, this.signal)
+  }
+}
+
+export type Calibrate = (piece: Piece) => Promise<Cutout | undefined>
+
+export function validCutout(cutout?: Cutout) {
+  if (!cutout) return false
+  const { src, width, height, span } = cutout
+  return /^data:image\/webp;base64,.+/.test(src) && Number.isSafeInteger(width) &&
+    Number.isSafeInteger(height) && width > 0 && height > 0 &&
+    Number.isFinite(span) && span > 0 && span <= Math.hypot(width, height)
+}
+
+// Calibrate each candidate at most once, consume parallel work in seeded
+// order, and only draw rounds from successfully isolated objects. The source
+// pool is never mutated. Masks from discarded candidates die with this job.
+export async function calibratedPairs(
+  pool: readonly Piece[], seed: string, calibrate: Calibrate, signal: AbortSignal,
+): Promise<Exhibition['pairs'] | undefined> {
+  const candidates = pool.filter(piece => !['Depth', 'Thickness'].includes(piece.axis))
+  const ready: Piece[] = []
+  for (let start = 0; start < candidates.length;) {
+    signal.throwIfAborted()
+    const batch = candidates.slice(start, start + (ready.length < 6 ? 6 - ready.length : 2))
+    start += batch.length
+    const cutouts = await Promise.all(batch.map(piece => calibrate(piece)))
+    signal.throwIfAborted()
+    for (const [index, piece] of batch.entries()) {
+      const cutout = cutouts[index]
+      if (validCutout(cutout)) ready.push({ ...piece, cutout })
+    }
+    if (ready.length < 6) continue
+    try {
+      return curate(ready, seed)
+    } catch (error) {
+      if (!(error instanceof RangeError)) throw error
     }
   }
 }
@@ -216,46 +335,45 @@ export type Selection = { game: Exhibition; seed: string }
 
 export async function selectLive(
   date: string, edition: number, signal: AbortSignal, mixed: boolean, previous: number[], saved?: Recipe,
+  lanes = requestLanes(),
 ): Promise<Selection> {
   const rotation = [...themes.keys()]
   const theme = saved?.theme ?? (mixed ? 'Mixed Collection' : rotation[(edition - 1) % rotation.length])
   const terms = themes.get(theme)
   if (!terms) throw new Error('Unknown theme')
-  const client = new MetClient(signal)
-  const baseSeed = `live-v1/${date}/${theme}`
+  const client = new MetClient(signal, lanes)
+  const baseSeed = `live-v2/${date}/${theme}`
   const groups = await Promise.all(terms.map(term => client.sample(term, baseSeed)))
   const ids = [...new Set(shuffle(groups.flat(), baseSeed))]
   const pool: Piece[] = []
   const seen = new Set<string>()
-  for (let start = 0; start < ids.length && pool.length < 15; start += 3) {
+  for (let start = 0; start < ids.length && pool.length < 18; start += 3) {
     const batch = await Promise.all(ids.slice(start, start + 3).map(id => client.piece(id, theme)))
     for (const piece of batch) {
-      if (!piece || seen.has(piece.image)) continue
+      if (!piece || seen.has(piece.image) || ['Depth', 'Thickness'].includes(piece.axis)) continue
       seen.add(piece.image)
       pool.push(piece)
     }
   }
 
-  const seeds = saved ? [saved.seed] : Array.from({ length: 5 }, (_, index) => `${baseSeed}/${index}`)
-  const options = seeds.flatMap(seed => {
-    try {
-      const pairs = curate(pool, seed)
-      const objects = pairs.slice(0, 3).flat()
-      const repeats = objects.filter(item => previous.includes(item.id)).length
-      return [{ seed, pairs, objects, repeats }]
-    } catch (error) {
-      if (error instanceof RangeError) return []
-      throw error
-    }
-  }).sort((a, b) => a.repeats - b.repeats)
-
-  const checked = new Map<number, boolean>()
-  for (const { objects, pairs, seed } of options) {
-    for (const piece of objects) {
-      if (!checked.has(piece.id)) checked.set(piece.id, await client.validImage(piece.image))
-      if (!checked.get(piece.id)) break
-    }
-    if (objects.every(piece => checked.get(piece.id))) return { game: { date, edition, theme, pairs }, seed }
+  const cutouts = new Map<number, Promise<Cutout | undefined>>()
+  const read: Calibrate = piece => {
+    if (!cutouts.has(piece.id)) cutouts.set(piece.id, client.cutout(piece))
+    return cutouts.get(piece.id)!
   }
-  throw new Error('No photo-verified exhibition')
+  const seeds = saved ? [saved.seed] : Array.from({ length: 5 }, (_, index) => `${baseSeed}/${index}`)
+  let best: Selection | undefined
+  let repeats = Infinity
+  for (const seed of seeds) {
+    const pairs = await calibratedPairs(shuffle(pool.slice(0, 18), seed), seed, read, signal)
+    if (!pairs) continue
+    const count = pairs.slice(0, 3).flat().filter(piece => previous.includes(piece.id)).length
+    if (count < repeats) {
+      best = { seed, game: { date, edition, theme, pairs } }
+      repeats = count
+    }
+    if (!repeats) break
+  }
+  if (!best) throw new Error('No calibrated exhibition')
+  return best
 }

@@ -13,7 +13,8 @@ export default defineConfig({
     viewport: { width: 1280, height: 800 },
   },
   webServer: {
-    command: 'npm start', url: baseURL, timeout: 120_000,
-    env: { PORT: '4186', MUSEUM_LIVE: '0', MUSEUM_STATE_DIR: 'test-results/publication' },
+    // Browser tests intercept the API. Avoid starting real museum curation.
+    command: 'python3 -m http.server 4186 --bind 127.0.0.1 --directory dist',
+    url: baseURL, timeout: 120_000,
   },
 })

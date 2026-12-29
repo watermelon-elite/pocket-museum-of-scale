@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { compare, score, totals, type Gap, type Side } from '../src/rules.ts'
+import { compare, MAX_POSITION, MAX_RATIO, relativeError, score, totals, type Gap, type Side } from '../src/rules.ts'
 
-test('Animal Shapes example, all 60 predictions including reversed pairs', () => {
+test('Animal Shapes measurements retain their curation categories and allow a perfect slider game', () => {
   const rounds: [number, number, Side, Gap, string][] = [
     [37, 200, 'right', 'triple', '5.41'],
     [82, 44, 'left', 'double', '1.86'],
@@ -13,14 +13,13 @@ test('Animal Shapes example, all 60 predictions including reversed pairs', () =>
   for (const [a, b, winner, expectedGap, ratio] of rounds) {
     for (const [l, r] of [[a, b], [b, a]] as const) {
       const expectedSide = l === a ? winner : winner === 'left' ? 'right' : 'left'
-      assert.equal(compare(l, r).ratio.toFixed(2), ratio)
-      for (const side of ['left', 'right'] as const) {
-        for (const gap of ['close', 'double', 'triple'] as const) {
-          assert.deepEqual(score(l, r, { side, gap }), {
-            object: side === expectedSide, gap: gap === expectedGap,
-          })
-        }
-      }
+      const result = compare(l, r)
+      assert.equal(result.ratio.toFixed(2), ratio)
+      assert.equal(result.gap, expectedGap)
+      assert.equal(result.side, expectedSide)
+      const exact = { position: Math.log2(r / l) }
+      assert.equal(relativeError(l, r, exact), 0)
+      assert.equal(score(l, r, exact).points, 100)
     }
   }
 })
@@ -44,13 +43,48 @@ test('ties and unmeasurable objects cannot score', () => {
   }
 })
 
-test('winner and gap earn independent points', () => {
-  const marks = [
-    score(100, 300, { side: 'left', gap: 'triple' }),
-    score(37, 44, { side: 'left', gap: 'close' }),
-    score(12, 17, { side: 'right', gap: 'double' }),
-    score(4, 5, { side: 'right', gap: 'close' }),
-  ]
-  assert.deepEqual(totals(marks), { objects: 2, gaps: 3, score: 5 })
-  assert.deepEqual(totals([]), { objects: 0, gaps: 0, score: 0 })
+test('each slider stop is a doubling of right relative to left, with equal size in the middle', () => {
+  assert.equal(MAX_POSITION, 3)
+  assert.equal(MAX_RATIO, 8)
+  assert.equal(relativeError(100, 200, { position: 0 }), 1)
+  assert.equal(relativeError(100, 200, { position: 1 }), 0)
+  assert.equal(relativeError(100, 200, { position: -1 }), 3)
+  assert.equal(score(800, 100, { position: -3 }).points, 100)
+  assert.equal(score(100, 800, { position: 3 }).points, 100)
+  assert.equal(score(800, 100, { position: 3 }).points, 0)
+  for (const position of [NaN, Infinity, -Infinity, -3.001, 3.001]) {
+    assert.throws(() => score(100, 200, { position }), RangeError)
+  }
+})
+
+test('inclusive tiers are symmetric for reciprocal misses and swapped sides', () => {
+  for (const [error, points] of [
+    [0, 100], [0.05, 100], [0.050001, 90], [0.1, 90], [0.100001, 75],
+    [0.25, 75], [0.250001, 50], [0.50, 50], [0.500001, 49], [1, 25], [2, 12],
+  ] as const) {
+    const offset = Math.log2(1 + error)
+    for (const position of [1 + offset, 1 - offset]) {
+      assert.equal(relativeError(100, 200, { position }), error)
+      assert.equal(relativeError(200, 100, { position: -position }), error)
+      assert.equal(score(100, 200, { position }).points, points)
+      assert.equal(score(200, 100, { position: -position }).points, points)
+    }
+  }
+})
+
+test('larger errors never earn more points along the full slider', () => {
+  let previous = 0
+  for (let step = -300; step <= 300; step++) {
+    const position = step / 100
+    const { points } = score(1, 8, { position })
+    assert.ok(Number.isInteger(points) && points >= previous && points <= 100)
+    assert.equal(points, score(8, 1, { position: -position }).points)
+    previous = points
+  }
+})
+
+test('five rounds are scored out of 500', () => {
+  assert.deepEqual(totals([100, 90, 75, 50, 25].map(points => ({ points }))), { score: 340 })
+  assert.deepEqual(totals(Array(5).fill({ points: 100 })), { score: 500 })
+  assert.deepEqual(totals([]), { score: 0 })
 })

@@ -1,0 +1,139 @@
+/* Both shelves share their bottom edge. The inner photograph is scaled
+   around the center of that edge and never stretched in one dimension. */
+.shelf {position:absolute; width:83%; height:82%; bottom:10%; border-bottom:1px solid color-mix(in srgb,var(--shade) 60%,transparent)}
+.specimen {position:absolute; bottom:0; left:50%; transform-origin:50% 100%; pointer-events:none}
+.specimen::before {
+  content:""; position:absolute; height:11%; bottom:-5%; left:1%; right:1%;
+  background:radial-gradient(ellipse closest-side,#36240742,transparent);
+}
+.specimen img {position:relative; display:block; width:100%; height:100%; user-select:none}
+.balance {max-width:750px; margin:clamp(20px,3vh,32px) auto 0}
+.legend, .scrub-labels {display:flex; align-items:center; justify-content:space-between}
+.legend {position:relative; min-height:29px; gap:8px}
+.legend>span {display:flex; align-items:center; gap:7px; font:500 13px/1.25 var(--mono); letter-spacing:.035em; text-transform:uppercase}
+.live-value {position:absolute; left:50%; transform:translateX(-50%); white-space:nowrap; color:var(--rust); font:540 22px/1.2 var(--serif); letter-spacing:-.035em}
+.scale,.slide {position:relative; --thumb:44px; border-radius:40px; -webkit-tap-highlight-color:transparent}
+.scale {height:66px; margin-top:1px}
+.rail,.slide-path {position:absolute; inset-inline:calc(var(--thumb) / 2); pointer-events:none}
+.rail {top:23px; background:#b7b19f; height:4px; border-radius:6px}
+.accent-line {position:absolute; height:100%; background:var(--accent); left:min(50%,var(--pos)); right:min(50%,100% - var(--pos))}
+.rail::before {
+  content:""; position:absolute; top:-7px; height:7px; width:100%; opacity:.75;
+  background:repeating-linear-gradient(to right,#b7af9c 0 1px,transparent 1px calc(100% / 48));
+}
+.notch,.knob,.pin,.slide-knob {
+  position:absolute; top:50%; transform:translate(-50%,-50%); display:grid; place-items:center;
+}
+.notch {height:15px; width:2px; background:#8a826d; border-radius:3px}
+.notch span {position:absolute; top:33px; white-space:nowrap; font:500 13px/1 var(--mono); color:var(--faded)}
+.knob,.slide-knob {
+  border-radius:50%; width:var(--thumb); height:var(--thumb); left:var(--pos);
+  color:white; background:var(--accent); border:1px solid var(--rust);
+  box-shadow:0 2px 0 #8b351b,0 4px 9px #49331529;
+  transition:background-color .16s, box-shadow .16s;
+}
+.scale:hover .knob {background:var(--rust)}
+.scale:active .knob {box-shadow:0 2px 0 var(--rust), 0 0 0 6px #bf472624}
+input[type=range] {
+  position:absolute; inset:0; height:100%; width:100%; appearance:none; margin:0;
+  opacity:0; touch-action:pan-y; cursor:grab; padding:0; border:0;
+}
+input[type=range]::-webkit-slider-thumb {appearance:none; width:var(--thumb); height:var(--thumb)}
+input[type=range]::-moz-range-thumb {width:var(--thumb); height:var(--thumb); border:none}
+input[type=range]:active {cursor:grabbing}
+input[type=range]:disabled {pointer-events:none}
+.scale:has(:focus-visible),.slide:has(:focus-visible) {outline:3px solid #136d82; outline-offset:4px}
+.reveal-zone {width:min(100%,340px); margin:clamp(18px,2.7vh,30px) auto 0}
+.slide {
+  --thumb:54px; display:grid; place-items:center; height:var(--thumb); background:var(--accent);
+  border-radius:40px; box-shadow:0 2px 0 #8b351b,inset 0 0 0 1px var(--rust); color:white;
+}
+.slide:hover {background:var(--rust)}
+.slide-text {font-weight:650; letter-spacing:-.01em; padding-left:18px; user-select:none}
+.slide-path {height:100%}
+.slide-knob {
+  background:var(--card); color:var(--rust); border:none; left:var(--scrub,0%); width:44px; height:44px;
+  box-shadow:0 2px 7px #37150645;
+}
+.slide-knob .icon {stroke-width:2.3}
+.committed .slide-text,.committed .knob svg,.pin {display:none}
+.committed .slide {background:#e4e1d3; box-shadow:inset 0 0 0 1px var(--line)}
+.committed .slide::before {content:""; width:calc(100% - var(--thumb)); height:3px; background:linear-gradient(to right,var(--green) var(--scrub),#b6b19f var(--scrub))}
+.committed .slide-knob {color:white; background:var(--green); box-shadow:0 2px 0 #1b4436}
+.committed .slide-knob .icon {display:none}
+.slide-knob svg:not(.icon) {display:none}
+.committed .slide-knob svg:not(.icon) {display:block}
+.committed .accent-line {background:var(--green)}
+.committed .knob,.committed .pin {
+  display:grid; height:21px; width:21px; left:var(--guess); background:var(--accent);
+  border:3px solid var(--card); box-shadow:0 1px 3px #3f341c44; border-radius:50%; top:-5px;
+}
+.committed .pin {left:var(--truth); top:9px; background:var(--green)}
+.committed .live-value {color:var(--green)}
+.scrub-labels {margin-top:6px; font-size:13px; font-weight:650; color:var(--green)}
+.scrub-labels span:first-child {color:var(--rust)}
+.solved .reveal-zone {
+  width:min(100%,636px); display:grid; grid-template-columns:minmax(126px,1fr) minmax(230px,340px) minmax(126px,1fr);
+  column-gap:22px; align-items:center; margin-top:clamp(20px,3vh,30px);
+}
+.solved .slide {grid-area:1/2}
+.solved .scrub-labels {display:contents}
+.solved .scrub-labels span {font:500 12px/1.25 var(--mono); text-transform:uppercase; letter-spacing:.04em}
+.solved .scrub-labels span:first-child {grid-area:1/1; text-align:right}
+.solved .scrub-labels span:last-child {grid-area:1/3}
+.scrub-labels b {display:block; font:550 21px/1.3 var(--serif); text-transform:none; letter-spacing:-.03em; white-space:nowrap}
+.after {display:flex; align-items:center; justify-content:center; gap:26px; margin-top:clamp(18px,3vh,30px)}
+.after .primary {min-width:190px; gap:20px}
+.after [data-do="units"] {font-size:14px; gap:7px}
+.caption a {
+  display:inline-flex; align-items:center; gap:4px; min-height:30px; font-size:13px;
+  line-height:1.35; color:var(--faded); text-decoration:none; text-wrap:balance;
+}
+.caption a:hover {color:var(--rust); text-decoration:underline}
+.solved .caption {padding-bottom:9px}
+.solved .clue {font:500 14px var(--mono); color:var(--green)}
+.loading small {display:block; margin:10px 0 18px; font:15px 'DM Sans',sans-serif}
+.loading::after {content:""; display:block; width:120px; height:3px; margin:18px auto; border-radius:4px; background:linear-gradient(to right,transparent,var(--accent),transparent) no-repeat,#e2dac9; background-size:50% 100%; animation:scan 1.2s ease-in-out alternate infinite}
+@keyframes scan {from {background-position:left} to {background-position:right}}
+.round-scores,.tiers {list-style:none; display:grid; grid-template-columns:repeat(5,1fr); gap:5px; margin:12px auto; padding:0; text-align:center}
+.round-scores small,.tiers span {color:var(--faded); font-size:12px}
+.round-scores b,.tiers b {display:block; background:#edeade; color:var(--ink); padding:6px 7px; border-radius:6px; font:500 16px var(--mono); margin-top:4px}
+.round-scores .perfect {background:var(--green); color:white}
+.round-scores {min-width:min(264px,70vw); margin-top:8px}
+.round-scores small {font-family:var(--mono)}
+@media (max-height:850px) {
+  .balance {margin-top:17px}
+  .reveal-zone {margin-top:16px}
+}
+@media (max-width:620px) {
+  .shelf {width:81%; height:74%; bottom:10%}
+  .legend>span {font-size:11px; gap:4px; letter-spacing:0}
+  .legend .icon {width:14px}
+  #instruction {min-height:2.8em}
+  #instruction span {display:block}
+  .live-value {font-size:clamp(14px,4.15vw,18px)}
+  .notch span {font-size:12px}
+  .solved .reveal-zone {width:min(100%,370px); display:flex; flex-direction:column-reverse; gap:9px}
+  .solved .slide {width:100%}
+  .solved .scrub-labels {display:flex; width:100%; margin:0}
+  .solved .scrub-labels span {font-size:11px}
+  .solved .scrub-labels span:first-child {text-align:left}
+  .solved .scrub-labels span:last-child {text-align:right}
+  .scrub-labels b {font-size:19px}
+  .after {gap:18px}
+  .after .primary {min-width:0; gap:10px; padding-inline:20px; font-size:15px}
+  .after [data-do="units"] {font-size:13px}
+  .caption a {font-size:11px; gap:2px}
+  .caption a .icon {width:11px}
+  .solved .caption {padding-bottom:6px}
+  .room-picker {white-space:normal; text-align:left}
+  .solved .clue {font-size:11px}
+  .tiers span {font-size:11px}
+  .tiers b {font-size:13px}
+}
+@media (max-width:365px) {
+  .legend>span {font-size:10px}
+  .legend .icon {display:none}
+  .round-scores b {font-size:14px}
+  .tiers {gap:2px}
+}

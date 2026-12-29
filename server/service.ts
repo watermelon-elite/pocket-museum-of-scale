@@ -1,12 +1,64 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { practice } from '../src/exhibitions.ts'
-import type { Today, Round } from '../src/types.ts'
+import type { Exhibition, Today, Round } from '../src/types.ts'
 import { createPublisher, utcDate, type PublisherOptions } from './publication.ts'
+
+interface Practice {
+  date: string
+  expires: number
+  controller: AbortController
+  game: Promise<Exhibition>
+  pending: boolean
+}
 
 export function createService(options: PublisherOptions = {}) {
   const now = options.now ?? Date.now
   const publisher = createPublisher(options)
-  const timer = setInterval(() => void publisher.tick(), 30_000)
+  const sessions = new Map<string, Practice>()
+  const lifetime = 20 * 60_000
+  function expire() {
+    const time = now()
+    for (const [seed, session] of sessions) {
+      if (session.expires <= time || session.date !== utcDate(time)) {
+        session.controller.abort()
+        sessions.delete(seed)
+      }
+    }
+  }
+
+  // A practice run requests its six photos once, even if multiple rounds
+  // arrive concurrently. Only the six cutouts live for the short session.
+  function practice(date: string, seed: string) {
+    expire()
+    const existing = sessions.get(seed)
+    if (existing) {
+      existing.expires = now() + lifetime
+      return existing.game
+    }
+    if ([...sessions.values()].filter(session => session.pending).length >= 2)
+      throw new Error('Practice queue full')
+    if (sessions.size >= 8) {
+      const [oldest, session] = [...sessions].filter(([, s]) => !s.pending)
+        .sort(([, a], [, b]) => a.expires - b.expires)[0]
+      session.controller.abort()
+      sessions.delete(oldest)
+    }
+    const controller = new AbortController()
+    const game = publisher.practice(date, seed, controller.signal)
+    const session = { date, expires: now() + lifetime, controller, game, pending: true }
+    sessions.set(seed, session)
+    game.then(() => {
+      session.pending = false
+    }, () => {
+      controller.abort()
+      if (sessions.get(seed) === session) sessions.delete(seed)
+    })
+    return game
+  }
+
+  const timer = setInterval(() => {
+    expire()
+    void publisher.tick()
+  }, 30_000)
   timer.unref()
   void publisher.tick()
 
@@ -33,7 +85,7 @@ export function createService(options: PublisherOptions = {}) {
 
     try {
       // Practice stays available even while a live publication is recovering.
-      const game = seed ? practice(date, seed) : await publisher.today()
+      const game = await (seed ? practice(date, seed) : publisher.today())
       const time = now()
       if (utcDate(time) !== date || game.date !== date) return send(409, { error: 'expired' })
       const info: Today = {
@@ -53,6 +105,8 @@ export function createService(options: PublisherOptions = {}) {
 
   function close() {
     clearInterval(timer)
+    for (const session of sessions.values()) session.controller.abort()
+    sessions.clear()
     publisher.close()
   }
   return { handle, close, failures: publisher.failures }
